@@ -350,6 +350,38 @@ async function _setFallbackModel(formData: FormData) {
   redirect("/app/settings/model?ok=1");
 }
 
+async function _setBrainLevel(formData: FormData) {
+  const { supabase, org } = await getContext();
+  if (!org) return;
+  const level = String(formData.get("brain_level") ?? "standard");
+  if (!["off", "standard", "deep"].includes(level)) redirect("/app/settings/model?error=Pilihan%20tidak%20valid");
+  const { error } = await supabase.from("organizations").update({ brain_level: level }).eq("id", org.id);
+  if (error) redirect(`/app/settings/model?error=${encodeURIComponent(/brain_level/.test(error.message) ? "Jalankan migrasi 0015 dulu di Pengaturan → Pembaruan." : error.message)}`);
+  revalidatePath("/app", "layout");
+  redirect("/app/settings/model?ok=1#otak");
+}
+
+async function _addMemory(formData: FormData) {
+  const { supabase, project, user } = await getContext();
+  if (!project) return;
+  const title = String(formData.get("title") ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+  const content = String(formData.get("content") ?? "").trim().slice(0, 1200);
+  const kind = ["fakta", "keputusan", "preferensi", "pelajaran"].includes(String(formData.get("kind"))) ? String(formData.get("kind")) : "fakta";
+  if (!title || !content) redirect("/app/project/memory?error=Judul%20dan%20isi%20wajib%20diisi");
+  const { error } = await supabase.from("project_memory").insert({ project_id: project.id, created_by: user.id, kind, title, content });
+  if (error) redirect(`/app/project/memory?error=${encodeURIComponent(error.message)}`);
+  revalidatePath("/app/project/memory");
+  redirect("/app/project/memory?ok=1");
+}
+
+async function _deleteMemory(formData: FormData) {
+  const { supabase, project } = await getContext();
+  if (!project) return;
+  // dibatasi ke project aktif; RLS tetap membatasi ke anggota organisasi
+  await supabase.from("project_memory").delete().eq("id", String(formData.get("id"))).eq("project_id", project.id);
+  revalidatePath("/app/project/memory");
+}
+
 // ---------- Ekspor terbungkus (dengan logging) ----------
 export const switchProject = guarded("switchProject", _switchProject);
 export const updateProjectMeta = guarded("updateProjectMeta", _updateProjectMeta);
@@ -377,6 +409,9 @@ export const deleteKnowledge = guarded("deleteKnowledge", _deleteKnowledge);
 export const addKnowledgeManual = guarded("addKnowledgeManual", _addKnowledgeManual);
 export const setChatModel = guarded("setChatModel", _setChatModel);
 export const setFallbackModel = guarded("setFallbackModel", _setFallbackModel);
+export const setBrainLevel = guarded("setBrainLevel", _setBrainLevel);
+export const addMemory = guarded("addMemory", _addMemory);
+export const deleteMemory = guarded("deleteMemory", _deleteMemory);
 export const openProjectSettings = guarded("openProjectSettings", _openProjectSettings);
 
 async function _clearLogs() {

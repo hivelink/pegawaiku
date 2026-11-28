@@ -2,13 +2,11 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, Users, HardDrive, KanbanSquare, CreditCard, FolderOpen, Folder, Settings, Bot, MessagesSquare, ChevronDown, ChevronRight, Loader2, Sparkles, Network } from "lucide-react";
+import { Home, Users, HardDrive, KanbanSquare, CreditCard, FolderOpen, Folder, Settings, Bot, MessagesSquare, ChevronDown, ChevronRight, Loader2, Brain } from "lucide-react";
 import { switchProject } from "./actions";
 
 const TOP = [
   { href: "/app", label: "Home", icon: Home, exact: true },
-  { href: "/app/asisten", label: "Asisten", icon: Sparkles },
-  { href: "/app/jaringan", label: "Jaringan", icon: Network },
   { href: "/app/projects", label: "Project", icon: Folder },
   { href: "/app/agent", label: "Agent", icon: Users },
   { href: "/app/drive", label: "Drive", icon: HardDrive, exact: true },
@@ -22,7 +20,7 @@ type P = { id: string; name: string };
  * Navigasi sidebar: menu utama + semua project di bawah menu Project.
  * Project yang dipilih terbuka (ikon folder terbuka) dan menampilkan Chat, Agent, Task, Drive.
  */
-export function SidebarNav({ projects, activeId, pendingApprovals = 0 }: { projects: P[]; activeId: string | null; pendingApprovals?: number }) {
+export function SidebarNav({ projects, activeId }: { projects: P[]; activeId: string | null }) {
   const path = usePathname();
   const [collapsed, setCollapsed] = useState(false); // project aktif boleh dilipat
   const [switching, setSwitching] = useState<string | null>(null);
@@ -46,10 +44,7 @@ export function SidebarNav({ projects, activeId, pendingApprovals = 0 }: { proje
     <nav className="mt-6 space-y-1">
       {TOP.map(({ href, label, icon: Icon, exact, match }) => (
         <div key={href}>
-          <Link href={href} className={item(isOn(href, exact, match))}>
-            <Icon size={18} className="text-primary" /> {label}
-            {href === "/app/asisten" && pendingApprovals > 0 && <span className="ml-auto rounded-full bg-amber-500 px-1.5 text-[11px] font-bold text-white" title={`${pendingApprovals} keputusan menunggu Anda`}>{pendingApprovals}</span>}
-          </Link>
+          <Link href={href} className={item(isOn(href, exact, match))}><Icon size={18} className="text-primary" /> {label}</Link>
           {href === "/app/projects" && projects.length > 0 && (
             <div className="ml-5 mt-1 max-h-[45vh] space-y-0.5 overflow-y-auto border-l border-border pl-2">
               {projects.map((p) => {
@@ -82,6 +77,7 @@ export function SidebarNav({ projects, activeId, pendingApprovals = 0 }: { proje
                         <Link href="/app/project/agents" className={sub(path.startsWith("/app/project/agents"))}><Bot size={14} /> Agent</Link>
                         <Link href="/app/tasks" className={sub(path.startsWith("/app/tasks"))}><KanbanSquare size={14} /> Task</Link>
                         <Link href="/app/project/drive" className={sub(path.startsWith("/app/project/drive"))}><HardDrive size={14} /> Drive</Link>
+                        <Link href="/app/project/memory" className={sub(path.startsWith("/app/project/memory"))}><Brain size={14} /> Ingatan</Link>
                       </div>
                     )}
                   </div>

@@ -5,8 +5,8 @@ import { ChevronRight, Bell, Settings } from "lucide-react";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 
 const LABEL: Record<string, string> = {
-  app: "home", asisten: "asisten", jaringan: "jaringan", project: "project", agent: "agent", tasks: "task", drive: "drive", billing: "billing", chat: "chat",
-  settings: "setting", agents: "agent", ai: "ai", tools: "tool", "api-keys": "kunci api", model: "model ai", logs: "log", capabilities: "kemampuan", update: "pembaruan", landing: "landing", users: "anggota",
+  app: "home", project: "project", agent: "agent", tasks: "task", drive: "drive", billing: "billing", chat: "chat",
+  settings: "setting", agents: "agent", ai: "ai", tools: "tool", "api-keys": "kunci api", model: "model ai", logs: "log", capabilities: "kemampuan", update: "pembaruan", landing: "landing", users: "anggota", memory: "ingatan",
 };
 
 export function Breadcrumb({ projectName, email, agentName, pendingCaps = 0 }: { projectName: string | null; email: string; agentName?: string; pendingCaps?: number }) {

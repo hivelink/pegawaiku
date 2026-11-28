@@ -7,8 +7,8 @@ import { findAgent } from "@/lib/mentions";
 import { encodeChoice } from "@/lib/choices";
 import { TOOL_DEFS, runTool, viewImage, type ToolCtx } from "@/lib/agent-tools";
 import { BUILTIN_CAP_DEFS, ALWAYS_ON_CAPS, httpCapToolDef, type HttpSpec } from "@/lib/capabilities";
+import { BRAIN_TOOL_DEFS, brainSystem, loadMemory, runBrainTool, parseBrainLevel, REVIEW_PROMPT, isPass } from "@/lib/brain";
 import { parseMentions, shortName, type MentionAgent } from "@/lib/mentions";
-import { loadMemoryBlock } from "@/lib/autopilot/memory";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -17,14 +17,14 @@ const BASE_SYSTEM = `Kamu adalah pegawai AI di platform PegawaiKu. Jawab dalam B
 Ikuti deskripsi peran di bawah ini secara ketat.
 Kamu punya tool. Jika user menyebut bahan/materi/slide/PDF/dokumen/file yang mereka berikan, PANGGIL read_drive_file (tanpa argumen = daftar file; lalu baca filenya, lanjutkan dengan part 2,3,... bila panjang) — jangan minta user mengetik ulang. Pakai web_search/web_fetch untuk fakta terkini atau hal di luar pengetahuanmu; save_to_drive untuk hasil panjang; create_task bila user menyetujui rencana; learn_skill untuk menyimpan keahlian baru; image_generate/voice_generate bila diminta gambar/suara dan kuncinya tersedia.
 Jika diminta sesuatu di luar keahlian utamamu, jangan menolak: pelajari dulu dari internet (cari, baca 2-3 sumber), simpan dengan learn_skill, lalu kerjakan. Sebutkan sumbernya.
-Kamu menghasilkan teks dan file. Gambar hanya lewat image_generate/image_edit dan presentasi (.pptx) hanya lewat make_presentation, bila tool itu tersedia; jangan mengklaim membuat gambar, video, atau presentasi tanpa tool-nya.
+Jangan mengklaim membuat gambar/video; kamu menghasilkan teks dan file teks.
 Untuk dokumen panjang, simpan per bagian (save_to_drive mode "new" lalu "append"), jangan satu panggilan raksasa.
 Jika kamu TIDAK punya tool untuk melakukan permintaan user (mis. menghapus file Drive), JANGAN hanya menolak: panggil request_capability agar admin bisa menyetujui kemampuan itu, lalu jelaskan ke user bahwa permintaan sudah diajukan dan cara alternatif sementara.
 Aksi yang menghapus data (hapus file/tugas) wajib minta konfirmasi user dulu.
 Bila ada keputusan/persetujuan yang menunggu user (pilihan arah, persetujuan rencana atau biaya, versi mana yang dipakai, todo untuk user), JANGAN menulis pilihan sebagai teks biasa — panggil ask_user dengan 2-4 opsi beserta konsekuensinya, lalu berhenti dan tunggu klik user. Satu keputusan per panggilan; tulis konteks singkat sebelum memanggilnya.
 Jika setelah beberapa percobaan informasi tetap tidak ditemukan, BERHENTI memanggil tool dan jelaskan apa yang sudah dicoba, apa yang belum ditemukan, dan data apa yang dibutuhkan dari user.`;
 
-const MAX_STEPS = 14;          // batas langkah tool per pesan
+const MAX_STEPS = 18;          // batas langkah tool per pesan (termasuk langkah berpikir)
 const TIME_BUDGET_MS = 240_000; // berhenti dengan rapi sebelum batas 300 dtk Vercel
 const MAX_SAME_CALL = 2;        // panggilan tool identik berulang = indikasi looping
 const MAX_TOOL_ERRORS = 3;      // tool gagal berturut-turut
@@ -64,12 +64,9 @@ function toolLabel(name: string, input: Record<string, unknown>): string {
     case "list_conversations": return "💬 Melihat percakapan lain";
     case "read_conversation": return "💬 Membaca percakapan lain";
     case "mikrotik_rest": return `📡 MikroTik ${input.method ?? "GET"} ${input.path}`;
-    case "make_presentation": return `📊 Membuat presentasi: ${input.title}`;
-    case "image_edit": return "🖌 Mengedit gambar";
-    case "remember": return "🧠 Mengingat kebiasaan Anda";
-    case "propose_mission": return `🤖 Mengusulkan misi otomatis: ${input.title}`;
-    case "consult_agent": return `📘 Membuka panduan kerja ${input.agent}`;
-    case "network_overview": return "🗺 Membaca peta jaringan";
+    case "think": return `🧠 ${input.kind === "periksa" ? "Memeriksa" : input.kind === "rencana" ? "Merencanakan" : "Berpikir"}: ${String(input.thought ?? "").replace(/\s+/g, " ").slice(0, 110)}`;
+    case "remember": return `🧠 Mengingat: ${String(input.title ?? "").slice(0, 80)}`;
+    case "recall": return `🧠 Membuka ingatan${input.query ? `: ${String(input.query).slice(0, 60)}` : ""}`;
     default:
       if (/^(ipr_vogel|esp_quick|srp_quick|pcp_quick|oilfield_convert)$/.test(name)) return `🧮 Menghitung (${name})`;
       if (/^(subnet_calc|dns_lookup|http_check)$/.test(name)) return `🌐 Cek jaringan (${name})`;
@@ -138,6 +135,16 @@ export async function POST(req: Request) {
   const BILLING_RE = /credit balance|too low|billing|insufficient|quota|exceeded your current|payment|purchase credits|invalid[ _-]?(x-)?api[ _-]?key|authentication|unauthorized|permission_denied|rate.?limit|too many requests|overloaded|\b(401|402|403|429|529)\b/i;
   const visionProviders = ["anthropic", "google", "openai"];
 
+  // ---- Otak agent: tingkat berpikir (kolom ada setelah migrasi 0015; tanpa itu → standar) + ingatan project ----
+  const [brainRes, memory] = await Promise.all([
+    supabase.from("organizations").select("brain_level").eq("id", project.org_id).single(),
+    loadMemory(supabase, project.id),
+  ]);
+  const brainLevel = parseBrainLevel(brainRes.data?.brain_level);
+  const brainOn = brainLevel !== "off";
+  const brainTxt = brainSystem(brainLevel, memory.ok);
+  const memoryTxt = brainOn && memory.ok ? `\n=== INGATAN PROJECT (${memory.count} catatan terbaru) ===\n${memory.text || "(masih kosong — isi dengan remember saat ada hal yang awet)"}` : "";
+
   // kemampuan yang disetujui admin (tabel bisa belum ada bila migrasi 0009 belum dijalankan → kosong)
   const enabledCaps = new Set((capRows ?? []).map((c) => c.capability_key as string));
   const httpCaps: Record<string, HttpSpec> = {};
@@ -186,9 +193,6 @@ export async function POST(req: Request) {
   const nameOf = (id: string | null | undefined) => (pool.find((a) => a.id === (id || ownerAgent.id))?.display_name ?? ownerAgent.display_name);
   const participantsTxt = [...participantIds].map((id) => { const a = pool.find((x) => x.id === id); return a ? `${a.display_name} (@${shortName(a.display_name)}, ${a.title ?? ""})` : null; }).filter(Boolean).join("; ");
 
-  // preferensi & kebiasaan user yang sudah dipelajari (kosong bila migrasi 0015 belum dijalankan)
-  const memoryBlock = await loadMemoryBlock(supabase, project.org_id);
-
   const brandCtx = [project.tagline && `Tagline: ${project.tagline}`, project.description && `Deskripsi: ${project.description}`, project.category && `Kategori: ${project.category}`, project.website && `Website: ${project.website}`, Object.keys(project.brand ?? {}).length ? `Brand: ${JSON.stringify(project.brand)}` : ""].filter(Boolean).join("\n");
 
   async function buildFor(agent: FullAgent, depth = 0) {
@@ -205,19 +209,20 @@ export async function POST(req: Request) {
       : "";
     const system = [
       BASE_SYSTEM,
+      brainTxt,
       `\nProject aktif: ${project.name}${brandCtx ? `\n${brandCtx}` : ""}`,
       `\n=== PERAN: ${agent.display_name} ===\n${agent.system_prompt}`,
       collab,
       delegateTxt,
       skills.length ? `\n=== SKILL TAMBAHAN ===\n${skills.map((s) => `## ${s.name}\n${s.instructions}`).join("\n\n")}` : "",
       capsReady ? `\n=== KEMAMPUAN YANG BISA DIMINTA (belum aktif) ===\n${Object.values(BUILTIN_CAP_DEFS).filter((d) => !enabledCaps.has(d.name) && !ALWAYS_ON_CAPS.has(d.name)).map((d) => `- ${d.name}: ${d.description.split(".")[0]}`).join("\n") || "(semua sudah aktif)"}\nJika permintaan user butuh salah satu di atas, panggil request_capability dengan capability_key tersebut.` : "",
+      memoryTxt,
       (knowledge ?? []).length ? `\n=== PENGETAHUAN YANG SUDAH KAMU PELAJARI ===\n${(knowledge ?? []).map((k) => `## ${k.title}\n${k.content}`).join("\n\n")}` : "",
-      memoryBlock,
     ].join("\n");
     const enabledKeys = new Set([
-      "web_search", "web_fetch", "save_to_drive", "read_drive_file", "create_task", "learn_skill", "keyword_research", "make_presentation",
+      "web_search", "web_fetch", "save_to_drive", "read_drive_file", "create_task", "learn_skill", "keyword_research",
       ...(ptools ?? []).map((t) => t.tool_key),
-      ...(keys.google ? ["image_generate", "image_edit"] : []),
+      ...(keys.google ? ["image_generate"] : []),
       ...(keys.elevenlabs ? ["voice_generate"] : []),
       ...(agent.requires_tools ?? []),
       ...skills.flatMap((s) => s.requires_tools ?? []),
@@ -226,9 +231,11 @@ export async function POST(req: Request) {
       ...(depth === 0 ? ["ask_user"] : []), // agent hasil delegasi melapor ke pendelegasi, bukan bertanya ke user
       ...(multiReady && depth === 0 ? ["delegate_agent"] : []), // agent hasil delegasi tidak mendelegasikan lagi (cegah rantai tak berujung)
       ...(capsReady ? ["request_capability"] : []),
+      ...(brainOn ? ["think"] : []),
+      ...(brainOn && memory.ok ? ["remember", "recall"] : []),
       ...[...enabledCaps].filter((k) => k in BUILTIN_CAP_DEFS),
     ]);
-    const tools = [...Object.values(TOOL_DEFS).filter((t) => enabledKeys.has(t.name) && (!(t.name in BUILTIN_CAP_DEFS) || enabledCaps.has(t.name) || ALWAYS_ON_CAPS.has(t.name))), ...httpDefs];
+    const tools = [...Object.values(BRAIN_TOOL_DEFS).filter((t) => enabledKeys.has(t.name)), ...Object.values(TOOL_DEFS).filter((t) => enabledKeys.has(t.name) && (!(t.name in BUILTIN_CAP_DEFS) || enabledCaps.has(t.name) || ALWAYS_ON_CAPS.has(t.name))), ...httpDefs];
     // riwayat dari sudut pandang agent ini: balasan agent lain menjadi pesan bertanda [Nama]
     const msgs: ChatMsg[] = sanitizeHistory(history.filter((m) => m.role !== "system").map((m) => {
       if (m.role === "assistant") {
@@ -323,18 +330,45 @@ export async function POST(req: Request) {
         const seen = new Map<string, number>();
         let toolErrors = 0;
         let step = 0;
+        let reviewed = false, reviewFixed = false;
+        let realTools = 0;      // tool selain think/remember/recall yang sudah dipakai giliran ini
+        let held = "";          // teks langkah berjalan yang masih ditahan (tingkat "deep")
+        // Tingkat "deep": teks tiap langkah ditahan dulu; jawaban akhir diperiksa ulang sebelum dikirim (agent hasil delegasi diperiksa oleh pendelegasinya).
+        const reviewOn = brainLevel === "deep" && depth === 0;
         try {
           for (step = 1; step <= MAX_STEPS; step++) {
             if (abort.signal.aborted) { stopReason = "dihentikan"; break; }
             if (Date.now() - t0 > TIME_BUDGET_MS) { stopReason = "batas_waktu"; break; }
             status({ type: "thinking", step, max: MAX_STEPS, agent: agent.display_name, label: step === 1 ? `${agent.display_name} memahami permintaan…` : `${agent.display_name} menyusun langkah berikutnya…` });
             const deadline = AbortSignal.any([abort.signal, AbortSignal.timeout(Math.max(5_000, HARD_DEADLINE_MS - (Date.now() - t0)))]);
-            const res = await callLlm(system, messages, tools, add, 16000, deadline);
+            held = "";
+            const res = await callLlm(system, messages, tools, reviewOn ? (t: string) => { held += t; } : add, 16000, deadline);
             seg.inTok += res.usage.input; seg.outTok += res.usage.output;
             if (!res.toolCalls.length) {
+              let finalText = held;
+              // periksa ulang hanya bila ada yang layak diperiksa dan waktunya masih cukup
+              const worthReview = reviewOn && res.stopReason !== "max_tokens" && !abort.signal.aborted && (realTools > 0 || held.trim().length > 500) && Date.now() - t0 < TIME_BUDGET_MS * 0.7;
+              if (worthReview) {
+                status({ type: "thinking", step, max: MAX_STEPS, agent: agent.display_name, label: `🧠 ${agent.display_name} memeriksa ulang jawabannya sebelum dikirim…` });
+                try {
+                  let review = "";
+                  const rv = await callLlm(system, [...messages, { role: "assistant", content: held }, { role: "user", content: REVIEW_PROMPT }], [], (t: string) => { review += t; }, 16000, AbortSignal.any([abort.signal, AbortSignal.timeout(Math.max(5_000, HARD_DEADLINE_MS - (Date.now() - t0)))]));
+                  seg.inTok += rv.usage.input; seg.outTok += rv.usage.output;
+                  const revised = review.trim();
+                  // pakai hasil tulis ulang hanya bila utuh (tidak terpotong) dan wajar panjangnya
+                  if (!isPass(revised) && rv.stopReason !== "max_tokens" && revised.length >= Math.min(200, held.trim().length * 0.3)) { finalText = revised; reviewFixed = true; }
+                  reviewed = true;
+                } catch (e) {
+                  if (abort.signal.aborted) throw e; // dihentikan user → tangani di bawah
+                  await logEvent("warn", "api:chat", "pemeriksaan ulang gagal — draf dikirim apa adanya", { conversationId, agent: agent.display_name, error: String((e as Error)?.message ?? e).slice(0, 200) }, project.org_id);
+                }
+              }
+              if (reviewOn) add(finalText);
+              held = "";
               if (res.stopReason === "max_tokens") add("\n\n_(Jawaban terpotong karena batas panjang — ketik \"lanjutkan\" untuk meneruskan.)_");
               break;
             }
+            if (reviewOn && held) { add(held); held = ""; } // teks pengantar sebelum memakai tool
             messages.push({ role: "assistant_tool_calls", calls: res.toolCalls, text: res.text });
             const results: ToolResult[] = [];
             let loopHit = false;
@@ -343,13 +377,16 @@ export async function POST(req: Request) {
               if (abort.signal.aborted) { results.push({ id: call.id, name: call.name, output: "Dihentikan pengguna." }); continue; }
               const label = toolLabel(call.name, call.input);
               status({ type: "tool", step, max: MAX_STEPS, label: `${agent.display_name}: ${label}`, tool: call.name });
-              add(`\n\n> _${label}_\n\n`);
+              const isThought = call.name === "think";
+              if (!isThought) add(`\n\n> _${label}_\n\n`); // isi pikiran hanya tampil di panel status, tidak masuk jawaban
               const sig = call.name + ":" + JSON.stringify(call.input);
               const count = (seen.get(sig) ?? 0) + 1; seen.set(sig, count);
               let output: string;
               let images: ToolResult["images"];
               const remaining = () => Math.min(TOOL_TIMEOUT_MS, Math.max(5_000, HARD_DEADLINE_MS - (Date.now() - t0)));
-              if (count > MAX_SAME_CALL) {
+              if (call.name in BRAIN_TOOL_DEFS) {
+                output = (await withTimeout(runBrainTool(call.name, call.input, ctx), remaining(), "Gagal: ingatan tidak merespons dalam batas waktu.")) ?? "Tool tidak dikenal.";
+              } else if (count > MAX_SAME_CALL) {
                 loopHit = true;
                 output = "DIHENTIKAN: panggilan ini sudah diulang tanpa hasil baru. Jangan panggil tool lagi; rangkum temuanmu sekarang.";
               } else if (res.stopReason === "max_tokens" && call.name === "save_to_drive") {
@@ -402,7 +439,8 @@ export async function POST(req: Request) {
               const failed = /^(Gagal|DIHENTIKAN)/.test(output);
               toolErrors = failed ? toolErrors + 1 : 0;
               results.push({ id: call.id, name: call.name, output, images });
-              supabase.from("tool_runs").insert({ conversation_id: conversationId, tool_key: call.name, input: call.name === "delegate_agent" ? { agent: call.input.agent } : call.input, output_preview: output.slice(0, 300), ok: !failed }).then(() => {}, () => {});
+              if (!(call.name in BRAIN_TOOL_DEFS)) realTools++;
+              supabase.from("tool_runs").insert({ conversation_id: conversationId, tool_key: call.name, input: call.name === "delegate_agent" ? { agent: call.input.agent } : call.name === "think" ? { kind: call.input.kind } : call.input, output_preview: output.slice(0, 300), ok: !failed }).then(() => {}, () => {});
               if (failed) add(`> ⚠️ _${output.slice(0, 160)}_\n\n`);
             }
             messages.push({ role: "tool_results", results });
@@ -424,6 +462,7 @@ export async function POST(req: Request) {
             } catch { /* abaikan */ }
           }
         } catch (e) {
+          if (held) { add(held); held = ""; } // jangan sampai draf yang ditahan hilang saat terhenti
           if (abort.signal.aborted) {
             stopReason = "dihentikan";
           } else if ((e as Error)?.name === "TimeoutError" || (e as Error)?.name === "AbortError" || /abort|timeout/i.test((e as Error)?.message ?? "")) {
@@ -436,6 +475,7 @@ export async function POST(req: Request) {
             add(`\n\n[Gagal: ${message}]`);
           }
         }
+        if (reviewed) await logEvent("info", "api:chat", reviewFixed ? "pemeriksaan ulang: jawaban diperbaiki" : "pemeriksaan ulang: lulus", { conversationId, agent: agent.display_name }, project.org_id);
         if (stopReason === "dihentikan" && seg.text.trim()) seg.text += "\n\n_⏹ Dihentikan oleh pengguna._";
         if (stopReason !== "selesai") await logEvent(stopReason === "error" ? "error" : "warn", "api:chat", `agent berhenti: ${stopReason}`, { conversationId, step, ms: Date.now() - t0, agent: agent.display_name, depth }, project.org_id);
         await flushSeg(seg);
