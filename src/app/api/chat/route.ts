@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { logEvent, describeError } from "@/lib/log";
 import { createClient } from "@/lib/supabase/server";
 import { creditCost } from "@/lib/utils";
-import { llmStep, splitModelId, sanitizeHistory, type ChatMsg, type ToolDef, type ToolResult } from "@/lib/llm";
+import { llmStep, splitModelId, sanitizeHistory, supportsVision, type ChatMsg, type ToolDef, type ToolResult } from "@/lib/llm";
 import { findAgent } from "@/lib/mentions";
 import { encodeChoice } from "@/lib/choices";
 import { TOOL_DEFS, runTool, viewImage, type ToolCtx } from "@/lib/agent-tools";
@@ -133,7 +133,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Kredit habis. Top up di menu Billing, atau pasang kunci API sendiri (mis. OpenAI/Gemini/Groq) lalu pilih Model cadangan di Pengaturan → Model AI agar pekerjaan berlanjut otomatis." }, { status: 402 });
   }
   const BILLING_RE = /credit balance|too low|billing|insufficient|quota|exceeded your current|payment|purchase credits|invalid[ _-]?(x-)?api[ _-]?key|authentication|unauthorized|permission_denied|rate.?limit|too many requests|overloaded|\b(401|402|403|429|529)\b/i;
-  const visionProviders = ["anthropic", "google", "openai"];
 
   // ---- Otak agent: tingkat berpikir (kolom ada setelah migrasi 0015; tanpa itu → standar) + ingatan project ----
   const [brainRes, memory] = await Promise.all([
@@ -227,7 +226,7 @@ export async function POST(req: Request) {
       ...(agent.requires_tools ?? []),
       ...skills.flatMap((s) => s.requires_tools ?? []),
       "merge_drive_files", ...ALWAYS_ON_CAPS,
-      ...(visionProviders.includes(active!.keyProvider) ? ["view_image"] : []), // model tanpa kemampuan visual menolak gambar
+      ...(supportsVision(active!.keyProvider, active!.model) ? ["view_image"] : []), // model tanpa kemampuan visual menolak gambar
       ...(depth === 0 ? ["ask_user"] : []), // agent hasil delegasi melapor ke pendelegasi, bukan bertanya ke user
       ...(multiReady && depth === 0 ? ["delegate_agent"] : []), // agent hasil delegasi tidak mendelegasikan lagi (cegah rantai tak berujung)
       ...(capsReady ? ["request_capability"] : []),
@@ -310,7 +309,7 @@ export async function POST(req: Request) {
           await logEvent("warn", "api:chat", "pindah ke model cadangan", { conversationId, from: `${from.keyProvider}/${from.model}`, to: `${active.keyProvider}/${active.model}`, reason: msg.slice(0, 300) }, project!.org_id);
           status({ type: "fallback", from: from.keyProvider, to: active.keyProvider, model: active.model });
           add(`\n\n_🔁 Model utama (${from.keyProvider}) tidak bisa dipakai (kredit/kuota habis atau kunci bermasalah) — otomatis memakai model cadangan: ${active.model} (${active.keyProvider})._\n\n`);
-          return await run(active, visionProviders.includes(active.keyProvider) ? tools : tools.filter((t) => t.name !== "view_image"));
+          return await run(active, supportsVision(active.keyProvider, active.model) ? tools : tools.filter((t) => t.name !== "view_image"));
         }
       }
 

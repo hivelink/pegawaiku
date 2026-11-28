@@ -34,7 +34,26 @@ const OPENAI_BASES: Record<string, string> = {
   together: "https://api.together.xyz/v1",
   huggingface: "https://router.huggingface.co/v1",
   google: "https://generativelanguage.googleapis.com/v1beta/openai",
+  vercel: "https://ai-gateway.vercel.sh/v1",       // Vercel AI Gateway (harga resmi, banyak penyedia)
+  classai: "https://router.classai.id/v1",          // Classai Router (reseller, kredit rupiah)
 };
+
+/** Penyedia "router": satu kunci untuk banyak model; ID model bebas (dipilih dari daftar penyedia atau diketik). */
+export const ROUTER_PROVIDERS = ["vercel", "openrouter", "classai"] as const;
+export function isRouterProvider(p: string): boolean { return (ROUTER_PROVIDERS as readonly string[]).includes(p); }
+export function providerBase(p: string): string | undefined { return OPENAI_BASES[p]; }
+
+/** Apakah kombinasi penyedia+model bisa menerima gambar. Untuk router ditebak dari nama modelnya. */
+export function supportsVision(provider: string, model: string): boolean {
+  if (provider === "anthropic" || provider === "google" || provider === "openai") return true;
+  if (isRouterProvider(provider)) return /(claude|gemini|gpt-|gpt_|\bo[34]\b|openai\/|anthropic\/|google\/)/i.test(model);
+  return false;
+}
+
+/** ID model yang aman disimpan: provider/model, tanpa spasi atau karakter aneh. */
+export function isValidModelId(id: string): boolean {
+  return /^[a-z0-9_-]{2,24}\/[A-Za-z0-9@._:\/-]{1,120}$/.test(id) && !id.includes("..") && !id.includes("//");
+}
 
 /** Pecah "provider/model" dari katalog ai_models menjadi {provider, model} untuk pemanggilan. */
 export function splitModelId(id: string): { keyProvider: string; model: string } {
@@ -132,10 +151,14 @@ async function openaiCompatStep(cfg: ProviderCfg, system: string, messages: Chat
   const body: Record<string, unknown> = { model: cfg.model, messages: msgs, max_tokens: maxTokens, stream: false };
   if (tools.length) body.tools = tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } }));
   const headers: Record<string, string> = { "content-type": "application/json", authorization: `Bearer ${cfg.apiKey}` };
+  if (cfg.provider === "vercel") { headers["http-referer"] = "https://pegawaiku.vercel.app"; headers["x-title"] = "PegawaiKu"; }
   if (cfg.provider === "openrouter") { headers["HTTP-Referer"] = "https://pegawaiku.vercel.app"; headers["X-Title"] = "PegawaiKu"; }
   const r = await fetch(`${base}/chat/completions`, { method: "POST", headers, body: JSON.stringify(body), signal });
-  const j = await r.json();
-  if (!r.ok) throw new Error(j.error?.message ?? j.message ?? `HTTP ${r.status}`);
+  const raw = await r.text();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let j: any = {};
+  try { j = raw ? JSON.parse(raw) : {}; } catch { if (r.ok) throw new Error(`${cfg.provider}: balasan bukan JSON (${raw.slice(0, 120)})`); }
+  if (!r.ok) throw new Error(`${typeof j.error === "string" ? j.error : j.error?.message ?? j.message ?? raw.slice(0, 200) ?? ""} (HTTP ${r.status})`.trim());
   const choice = j.choices?.[0];
   const text: string = choice?.message?.content ?? "";
   if (text) onText(text);

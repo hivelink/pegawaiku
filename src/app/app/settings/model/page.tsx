@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { setChatModel, setFallbackModel, setBrainLevel } from "../../actions";
 import { BRAIN_LEVELS, parseBrainLevel } from "@/lib/brain";
 import { ModelGroups, groupModels } from "./model-groups";
+import { ModelTester } from "./model-tools";
 
 export default async function ModelSettingsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   const sp = await searchParams;
@@ -54,9 +55,12 @@ export default async function ModelSettingsPage({ searchParams }: { searchParams
             return opts.length ? <optgroup key={g.key} label={g.label}>{opts.map((m) => <option key={m.id} value={m.id}>{m.name}{m.free_tier ? " (gratis)" : ""} — {m.pricing}</option>)}</optgroup> : null;
           })}
         </select>
+        <input name="fallback_custom" defaultValue={fallbackId && !fbOptions.some((m) => m.id === fallbackId) ? fallbackId : ""} disabled={!fbReady} spellCheck={false} placeholder="atau ketik ID lengkap, mis. vercel/deepseek/deepseek-v4.1-flash" className="h-9 w-full rounded-lg border border-border bg-white px-3 font-mono text-xs" />
         {fbOptions.length === 0 && <Link href="/app/settings/api-keys" className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700"><KeyRound size={11} /> Pasang kunci OpenAI/Gemini/Groq dulu agar bisa dipilih sebagai cadangan</Link>}
         <Button type="submit" disabled={!fbReady}>Simpan model cadangan</Button>
       </form>
+
+      <ModelTester current={current} fallback={fallbackId} />
 
       <form id="otak" action={setBrainLevel} className="space-y-3 rounded-2xl border border-border bg-card p-4">
         <div>

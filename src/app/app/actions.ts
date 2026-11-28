@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getContext } from "@/lib/context";
 import { logEvent, describeError, isNextSignal } from "@/lib/log";
+import { isRouterProvider, isValidModelId } from "@/lib/llm";
 
 /**
  * Pembungkus aksi server: setiap error dicatat ke app_logs (sumber = nama aksi) lalu
@@ -334,7 +335,16 @@ async function _addKnowledgeManual(formData: FormData) {
 async function _setChatModel(formData: FormData) {
   const { supabase, org } = await getContext();
   if (!org) return;
-  const { error } = await supabase.from("organizations").update({ chat_model: String(formData.get("model_id")) }).eq("id", org.id);
+  let id = String(formData.get("model_id") ?? "");
+  // "Model lain" pada penyedia router: ID diketik / dipilih dari daftar penyedia
+  if (id.startsWith("__custom:")) {
+    const provider = id.slice(9);
+    const typed = String(formData.get(`custom_${provider}`) ?? "").trim();
+    if (!isRouterProvider(provider) || !typed) redirect(`/app/settings/model?error=${encodeURIComponent("Isi ID model dulu (pilih dari daftar penyedia atau ketik).")}`);
+    id = `${provider}/${typed}`;
+  }
+  if (!isValidModelId(id)) redirect(`/app/settings/model?error=${encodeURIComponent("ID model tidak valid.")}`);
+  const { error } = await supabase.from("organizations").update({ chat_model: id }).eq("id", org.id);
   if (error) redirect(`/app/settings/model?error=${encodeURIComponent(error.message)}`);
   revalidatePath("/app", "layout");
   redirect("/app/settings/model?ok=1");
@@ -343,7 +353,9 @@ async function _setChatModel(formData: FormData) {
 async function _setFallbackModel(formData: FormData) {
   const { supabase, org } = await getContext();
   if (!org) return;
-  const id = String(formData.get("fallback_id") ?? "");
+  const typed = String(formData.get("fallback_custom") ?? "").trim();
+  const id = String(formData.get("fallback_id") ?? "") || typed; // pilihan dari daftar didahulukan; ketikan dipakai bila daftar = "Tidak ada"
+  if (id && !isValidModelId(id)) redirect(`/app/settings/model?error=${encodeURIComponent("ID model cadangan tidak valid — format: penyedia/model, mis. vercel/anthropic/claude-sonnet-5.5")}`);
   const { error } = await supabase.from("organizations").update({ fallback_model: id || null }).eq("id", org.id);
   if (error) redirect(`/app/settings/model?error=${encodeURIComponent(/fallback_model/.test(error.message) ? "Jalankan migrasi 0013 dulu di Pengaturan → Pembaruan." : error.message)}`);
   revalidatePath("/app", "layout");

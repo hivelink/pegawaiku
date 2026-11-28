@@ -29,7 +29,67 @@ export function Updater({ supabaseRef }: { supabaseRef: string }) {
     <div className="space-y-4">
       {err && <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{err}</div>}
       <Setup secrets={secrets} onSaved={loadSecrets} supabaseRef={supabaseRef} />
-      {ghReady ? <><Deploy /><Migrations sbReady={sbReady} supabaseRef={supabaseRef} /><Rollback /></> : secrets && <div className={`${box} text-sm text-muted`}>Isi token GitHub di atas untuk mengaktifkan unggah pembaruan.</div>}
+      {ghReady ? <><RemoteUpdate /><Deploy /><Migrations sbReady={sbReady} supabaseRef={supabaseRef} /><Rollback /></> : secrets && <div className={`${box} text-sm text-muted`}>Isi token GitHub di atas untuk mengaktifkan unggah pembaruan.</div>}
+    </div>
+  );
+}
+
+// ---------------- Pembaruan dari GitHub ----------------
+type Remote = { exists: boolean; repo: string; branch: string; updateBranch: string; ahead: number; behind: number; files: number; migrations: string[]; commits: { sha: string; message: string; body: string; author: string; date: string }[] };
+function RemoteUpdate() {
+  const [data, setData] = useState<Remote | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState<"" | "cek" | "pasang">("cek");
+  const [confirm, setConfirm] = useState(false);
+  const [done, setDone] = useState<{ sha: string; count: number; migrations: string[] } | null>(null);
+  const fetchRemote = useCallback(() => api<Remote>("/api/admin/update/remote").then((d) => { setData(d); setErr(""); }).catch((e) => setErr(e.message)).finally(() => setBusy("")), []);
+  useEffect(() => { fetchRemote(); }, [fetchRemote]); // busy awal sudah "cek"
+  const load = () => { setBusy("cek"); fetchRemote(); };
+  async function install() {
+    if (!data?.commits[0]) return;
+    setBusy("pasang"); setErr("");
+    try {
+      const r = await api<{ sha: string; count: number; migrations: string[] }>("/api/admin/update/remote", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ expect: data.commits[0].sha }) });
+      setDone(r); setConfirm(false);
+      try { sessionStorage.removeItem("pk_update_check"); } catch { /* abaikan */ }
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(""); }
+  }
+  const has = !!data?.exists && data.ahead > 0;
+  return (
+    <div className={`${box} ${has && !done ? "border-emerald-300" : ""}`} id="github">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="font-semibold">Pembaruan dari GitHub</div>
+        <button type="button" onClick={load} disabled={!!busy} className="rounded-lg border border-border px-2.5 py-1 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50">{busy === "cek" ? "Mengecek…" : "Cek sekarang"}</button>
+      </div>
+      {err && <div className="mt-2 rounded-lg bg-red-50 p-3 text-sm text-red-700">{err}</div>}
+      {done ? (
+        <div className="mt-2 space-y-2">
+          <div className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700">Pembaruan digabung ke cabang utama. Vercel sedang memasangnya.</div>
+          <DeployStatus sha={done.sha} count={done.count} />
+          {done.migrations.length > 0 && <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Setelah &quot;Deploy selesai&quot;, jalankan migrasi di bawah: <b>{done.migrations.join(", ")}</b></div>}
+        </div>
+      ) : !data ? null : !has ? (
+        <p className="mt-2 text-sm text-muted">{data.exists ? "Aplikasi sudah memakai versi terbaru." : <>Belum ada pembaruan. Pembaruan baru akan muncul di sini begitu ditaruh di cabang <code>{data.updateBranch}</code> pada repo <code>{data.repo}</code>.</>}</p>
+      ) : (
+        <div className="mt-2 space-y-2 text-sm">
+          <div className="font-semibold text-emerald-700">{data.ahead} perubahan baru siap dipasang ({data.files} file{data.migrations.length ? `, ${data.migrations.length} migrasi` : ""})</div>
+          <ul className="max-h-56 space-y-1.5 overflow-y-auto rounded-lg border border-border bg-slate-50 p-3 text-xs">
+            {data.commits.map((c) => (
+              <li key={c.sha}><b>{c.message}</b><span className="text-muted"> — {c.date ? new Date(c.date).toLocaleDateString("id-ID", { day: "numeric", month: "short" }) : ""} · {c.sha.slice(0, 7)}</span>{c.body && <div className="mt-0.5 whitespace-pre-wrap text-muted">{c.body}</div>}</li>
+            ))}
+          </ul>
+          {data.behind > 0 && <div className="rounded-lg bg-amber-50 p-2 text-xs text-amber-800">Cabang utama punya {data.behind} perubahan yang belum ada di paket ini. Pemasangan tetap dicoba; bila bertabrakan, aplikasi tidak diubah.</div>}
+          {!confirm ? (
+            <button type="button" onClick={() => setConfirm(true)} disabled={!!busy} className="rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Pasang pembaruan</button>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-2 text-xs">
+              <span className="flex-1">Aplikasi akan diperbarui untuk semua pengguna. Bila bermasalah, kembalikan lewat &quot;Riwayat &amp; kembalikan&quot; di bawah atau halaman /darurat/update.</span>
+              <button type="button" onClick={install} disabled={!!busy} className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white disabled:opacity-50">{busy === "pasang" ? "Memasang…" : "Ya, pasang sekarang"}</button>
+              <button type="button" onClick={() => setConfirm(false)} disabled={!!busy} className="rounded-lg border border-border px-3 py-1.5 font-semibold">Batal</button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -21,6 +21,8 @@ const PROVIDERS: { key: string; name: string; hint: string; url: string; free?: 
   { key: "serp", name: "SerpApi (riset keyword/SERP)", hint: "…", url: "https://serpapi.com/manage-api-key", free: "100 pencarian/bulan", group: "gratis" },
   // ---- Berbayar ----
   { key: "anthropic", name: "Anthropic (Claude) — pakai kunci sendiri", hint: "sk-ant-…", url: "https://console.anthropic.com/settings/keys", free: "Tanpa kunci ini, chat memakai kredit PegawaiKu", group: "berbayar" },
+  { key: "vercel", name: "Vercel AI Gateway (Claude, GPT, Gemini, DeepSeek — harga resmi, satu kunci)", hint: "vck_…", url: "https://vercel.com/docs/ai-gateway", free: "Kunci dibuat di dashboard Vercel → AI Gateway → API Keys; kredit berlaku 1 tahun", group: "berbayar" },
+  { key: "classai", name: "Classai Router (kredit rupiah, banyak model)", hint: "kunci API Classai", url: "https://router.classai.id", free: "Reseller pihak ketiga: tanpa jaminan uptime, kredit hangus 30 hari — uji dulu, isi kredit kecil", group: "berbayar" },
   { key: "openai", name: "OpenAI (GPT, GPT Image, TTS)", hint: "sk-…", url: "https://platform.openai.com/api-keys", group: "berbayar" },
   { key: "fal", name: "fal.ai (Seedream, Seedance, Flux, Kling, Wan)", hint: "key_id:secret", url: "https://fal.ai/dashboard/keys", free: "Kredit uji coba kecil", group: "berbayar" },
   { key: "meta", name: "Meta (Ads Library / Marketing API)", hint: "token akses", url: "https://developers.facebook.com/tools/explorer/", group: "berbayar" },
