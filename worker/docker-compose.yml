@@ -8,9 +8,13 @@ services:
     container_name: pegawaiku-asisten
     restart: unless-stopped
     env_file: .env            # salin worker/env.example menjadi worker/.env lalu isi
+    # Synology: shared folder memakai ACL, jadi pengguna bawaan container (node, uid 1000) ditolak membaca /nas/...
+    # Jalankan sebagai akun DSM yang punya akses: lihat uid/gid-nya dengan `id <akun>` lewat SSH, mis. 1027:100.
+    # user: "1027:100"
     environment:
       DOCKER_PROXY_URL: http://docker-proxy:2375   # tab NAS → Docker (lewat proxy hanya-baca di bawah)
       NAS_ROOT: /nas                               # tab NAS → indeks file: folder yang di-mount di /nas/<nama>
+      HOME: /tmp                                   # uid dari `user:` di atas tidak punya folder home di image
       # Router memakai sertifikat buatan sendiri (https)? Ekspor sertifikat CA-nya ke worker/certs/router.crt,
       # lalu aktifkan baris ini dan mount ./certs di bawah agar koneksi tetap terverifikasi.
       # NODE_EXTRA_CA_CERTS: /certs/router.crt
