@@ -2,6 +2,7 @@ import type { ToolDef } from "./llm";
 import type { ToolCtx } from "./agent-tools";
 import { normalizeSchedule, describeSchedule, DEFAULT_TZ } from "./autopilot/schedule";
 import { nasOverview, nasPropose, nasSearch } from "./nas/tools";
+import { netkuOverview } from "./netku/tools";
 
 /**
  * Tool "asisten pribadi": mengingat kebiasaan user, mengusulkan misi rutin, dan membuka panduan kerja agent lain.
@@ -44,6 +45,19 @@ export const ASSISTANT_TOOL_DEFS: Record<string, ToolDef> = {
     name: "network_overview",
     description: "Baca ringkasan jaringan user dari tab Jaringan: daftar perangkat (router, switch, AP, NAS), peta port tiap perangkat, dan status terakhir yang dicatat pekerja (hidup/mati, interface router, jumlah klien). Pakai sebelum menjawab pertanyaan tentang topologi atau sebelum mengusulkan perubahan jaringan. Hanya membaca.",
     input_schema: { type: "object", properties: { device: { type: "string", description: "Nama perangkat untuk detail penuh (kosong = ringkasan semua)" } } },
+  },
+  netku_overview: {
+    name: "netku_overview",
+    description: "Baca data NetKu (aplikasi pengelola jaringan di NAS): beban & sensor router, trafik WAN, SEMUA perangkat di jaringan (nama, IP, VLAN, vendor, online, perangkat BARU <24 jam, diblokir, AP WiFi & sinyal), AP/switch Ruijie dan klien WiFi bersinyal lemah. Lebih lengkap daripada network_overview untuk pertanyaan 'perangkat apa saja / siapa yang baru masuk / WiFi mana yang lemah'. Hanya membaca.",
+    input_schema: {
+      type: "object",
+      properties: {
+        part: { type: "string", enum: ["ringkasan", "perangkat", "baru", "ruijie", "semua"], description: "ringkasan (default) = router, WAN, jumlah perangkat; perangkat = daftar perangkat; baru = perangkat yang baru muncul; ruijie = AP, switch, klien WiFi" },
+        query: { type: "string", description: "perangkat/baru: saring nama, IP, MAC, vendor, VLAN, atau nama AP" },
+        online_only: { type: "boolean", description: "perangkat: hanya yang sedang online" },
+        limit: { type: "integer", description: "perangkat: maksimal baris (default 60, maks 200)" },
+      },
+    },
   },
   nas_overview: {
     name: "nas_overview",
@@ -196,6 +210,7 @@ export async function runAssistantTool(name: string, input: Record<string, unkno
     case "propose_mission": return proposeMission(input, ctx);
     case "consult_agent": return consultAgent(input, ctx);
     case "network_overview": return networkOverview(input, ctx);
+    case "netku_overview": return netkuOverview(input, ctx);
     case "nas_overview": return nasOverview(input, ctx);
     case "nas_search": return nasSearch(input, ctx);
     case "nas_propose": return nasPropose(input, ctx);

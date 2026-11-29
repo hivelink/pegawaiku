@@ -6,6 +6,8 @@ import { KIND_LABEL, STATUS_STALE_MS, type DeviceKind, type NetCommand, type Net
 import { addDevice, deleteDevice, deletePort, importPorts, queueCommand } from "./actions";
 import { ConfirmButton } from "./confirm";
 import { AutoRefresh } from "../asisten/live";
+import { NetkuSection } from "./netku";
+import type { NetkuStatusRow } from "@/lib/netku/types";
 
 const ICON: Record<DeviceKind, React.ComponentType<{ size?: number; className?: string }>> = { router: Router, switch: Network, ap: Wifi, nas: HardDrive, camera: Cctv, other: Box };
 const btn = "inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-xs font-semibold hover:bg-slate-100";
@@ -13,6 +15,7 @@ const field = "h-9 rounded-lg border border-border bg-card px-2 text-sm";
 const CMD_BADGE: Record<string, [string, string]> = { queued: ["Antre", "bg-slate-100 text-slate-700"], running: ["Berjalan", "bg-sky-100 text-sky-800"], done: ["Selesai", "bg-emerald-100 text-emerald-700"], failed: ["Gagal", "bg-red-100 text-red-700"] };
 
 const ageMs = (iso: string) => Date.now() - new Date(iso).getTime();
+const renderedAt = () => Date.now(); // komponen server: waktu render halaman
 const when = (iso: string) => { try { return new Date(iso).toLocaleString("id-ID", { timeZone: "Asia/Jakarta", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); } catch { return iso.slice(0, 16); } };
 function since(iso: string) { const m = Math.max(0, Math.round(ageMs(iso) / 60_000)); return m < 1 ? "baru saja" : m < 60 ? `${m} menit` : m < 1440 ? `${Math.round(m / 60)} jam` : `${Math.round(m / 1440)} hari`; }
 export function rate(bps: number | null) { if (bps == null) return "—"; if (bps >= 1e9) return `${(bps / 1e9).toFixed(2)} Gbps`; if (bps >= 1e6) return `${(bps / 1e6).toFixed(1)} Mbps`; if (bps >= 1e3) return `${(bps / 1e3).toFixed(0)} kbps`; return `${bps} bps`; }
@@ -34,9 +37,9 @@ function Cmd({ routerId, kind, id, name, ask, children, title, danger }: { route
   );
 }
 
-export type JaringanViewProps = { isAdmin: boolean; workerOnline: boolean; hasRouterKey: boolean; devices: NetDevice[]; ports: NetPort[]; status: NetStatus[]; commands: NetCommand[] };
+export type JaringanViewProps = { isAdmin: boolean; workerOnline: boolean; hasRouterKey: boolean; devices: NetDevice[]; ports: NetPort[]; status: NetStatus[]; commands: NetCommand[]; netku?: NetkuStatusRow[] };
 
-export function JaringanView({ isAdmin, workerOnline, hasRouterKey, devices, ports, status, commands }: JaringanViewProps) {
+export function JaringanView({ isAdmin, workerOnline, hasRouterKey, devices, ports, status, commands, netku = [] }: JaringanViewProps) {
   const st = new Map(status.map((s) => [s.device_id, s]));
   const states = devices.map((d) => stateOf(st.get(d.id)));
   const up = states.filter((s) => s === "online").length, down = states.filter((s) => s === "offline").length;
@@ -227,6 +230,9 @@ export function JaringanView({ isAdmin, workerOnline, hasRouterKey, devices, por
         </section>
       )}
       {router && !rd && <Card className="p-5 text-sm text-muted">Data router belum tersedia{rs?.error && stateOf(rs) !== "unknown" ? `: ${rs.error}` : ". Menunggu pekerja mengirim data pertama."}</Card>}
+
+      {/* ---------- NetKu (inventaris lengkap & Ruijie, hanya baca) ---------- */}
+      <NetkuSection rows={netku} now={renderedAt()} />
 
       {/* ---------- Riwayat perintah ---------- */}
       {commands.length > 0 && (
