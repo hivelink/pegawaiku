@@ -50,6 +50,9 @@ export async function readRouter(cfg: RouterCfg, deviceId: string, now: number):
     routerRest<Raw[]>(cfg, "/ip/dhcp-server/lease").catch(() => [] as Raw[]),
     routerRest<Raw[]>(cfg, "/ip/arp").catch(() => [] as Raw[]),
   ]);
+  // port yang bisa memberi daya PoE (hanya baca; kosong bila router tidak punya PoE-out)
+  const poeRaw = await routerRest<Raw[]>(cfg, "/interface/ethernet/poe").catch(() => [] as Raw[]);
+  const poePorts = new Set((Array.isArray(poeRaw) ? poeRaw : []).map((p) => p.name).filter(Boolean) as string[]);
   let hotspotRaw: Raw[] = [], hotspotAvailable = true;
   try { hotspotRaw = await routerRest<Raw[]>(cfg, "/ip/hotspot/active"); } catch { hotspotAvailable = false; } // paket/menu hotspot belum dipakai
 
@@ -62,7 +65,7 @@ export async function readRouter(cfg: RouterCfg, deviceId: string, now: number):
       if (prev && now > prev.t && rx >= prev.rx && tx >= prev.tx) { const dt = (now - prev.t) / 1000; rx_bps = Math.round(((rx - prev.rx) * 8) / dt); tx_bps = Math.round(((tx - prev.tx) * 8) / dt); }
       counters.set(key, { rx, tx, t: now });
     }
-    return { id, name: i.name ?? "", type: i.type ?? "", running: yes(i.running), disabled: yes(i.disabled), comment: i.comment ?? "", mac: i["mac-address"] ?? "", rx_bps, tx_bps };
+    return { id, name: i.name ?? "", type: i.type ?? "", running: yes(i.running), disabled: yes(i.disabled), comment: i.comment ?? "", mac: i["mac-address"] ?? "", rx_bps, tx_bps, poe: poePorts.has(i.name ?? "") };
   });
   const data: RouterData = {
     identity: ident?.name ?? "", version: res?.version ?? "", board: res?.["board-name"] ?? "", uptime: res?.uptime ?? "",
@@ -171,6 +174,18 @@ export async function executeCommand(cfg: RouterCfg, kind: string, payload: Reco
     return name;
   };
   if (kind === "backup") return `Backup tersimpan di router: ${await backup()}.backup`;
+  if (kind === "router_reboot") {
+    await routerRest(cfg, "/system/identity"); // pastikan router terjangkau dulu, agar putus koneksi di bawah memang berarti sedang reboot
+    try {
+      await routerRest(cfg, "/system/reboot", { method: "POST", body: {}, timeoutMs: 15_000 });
+    } catch (e) {
+      const msg = (e as Error).message;
+      if (/not enough permissions/i.test(msg)) throw new Error('User router belum punya izin "reboot". Tambahkan policy reboot pada grupnya.');
+      // router bisa memutus koneksi sebelum sempat menjawab karena sedang mati: itu tanda perintah diterima
+      if (!/tidak bisa dijangkau/.test(msg)) throw e;
+    }
+    return "Router sedang memulai ulang. Jaringan akan putus sekitar 1–3 menit.";
+  }
   const id = String(payload.id ?? "");
   if (!ID_RE.test(id)) throw new Error("ID objek router tidak valid.");
   switch (kind) {
@@ -186,6 +201,19 @@ export async function executeCommand(cfg: RouterCfg, kind: string, payload: Reco
     case "hotspot_kick":
       await routerRest(cfg, `/ip/hotspot/active/${id}`, { method: "DELETE" });
       return "Pengguna hotspot diputus.";
+    case "poe_power_cycle": {
+      // matikan daya PoE sebentar lalu hidupkan lagi → perangkat di port itu menyala ulang; konfigurasi router tidak berubah
+      const iface = await routerRest<Raw>(cfg, `/interface/${id}`);
+      const name = iface?.name;
+      if (!name) throw new Error("Interface tidak ditemukan di router.");
+      try {
+        await routerRest(cfg, "/interface/ethernet/poe/power-cycle", { method: "POST", body: { numbers: name, duration: "5s" }, timeoutMs: 20_000 });
+      } catch (e) {
+        if (/not enough permissions/i.test((e as Error).message)) throw new Error('User router belum punya izin "write". Tambahkan policy write pada grupnya.');
+        throw e;
+      }
+      return `Daya PoE ${name} dimatikan 5 detik lalu dihidupkan lagi; perangkatnya sedang menyala ulang.`;
+    }
   }
   throw new Error("Perintah tidak ditangani.");
 }

@@ -43,6 +43,14 @@ async function main() {
   void runTelegramBot(sb, { orgId, signal: stop.signal, log });
   // pemantau jaringan: status perangkat tiap menit + perintah router dari tab Jaringan
   void runNetworkLoop({ sb, probe: tcpProbe, orgId, log }, { signal: stop.signal, everyMs: (Number(process.env.NETWORK_MONITOR_SECONDS) || 60) * 1000 });
+  // Tanda hidup terpisah dari putaran misi: satu misi bisa berjalan beberapa menit, dan selama itu
+  // aplikasi web harus tetap melihat pekerja aktif (ambang "aktif" di web = 90 detik).
+  let beatWarned = false;
+  const beat = setInterval(() => {
+    store.heartbeat().then(() => { beatWarned = false; }, (e) => { if (!beatWarned) log(`gagal: ${(e as Error).message}`); beatWarned = true; });
+  }, 30_000);
+  stop.signal.addEventListener("abort", () => clearInterval(beat), { once: true });
+
   let failures = 0;
   while (!stop.signal.aborted) {
     try {

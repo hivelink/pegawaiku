@@ -263,6 +263,6 @@ test("model: model pensiun / saldo habis → pindah ke model berikutnya, pesan a
   globalThis.fetch = (async (url: string | URL) => { hits.push(String(url)); return new Response('{"error":{"message":"server error"}}', { status: 500 }); }) as typeof fetch;
   const env2 = await buildEnv(f.sb, run(), mission({ agent_id: "ag-satria", conversation_id: "c", model: "openai/gpt-4.1-mini" }));
   const notes2: string[] = []; env2.onEvent = (l) => notes2.push(l);
-  await assert.rejects(env2.llm([{ role: "user", content: "cek" }], env2.tools, 100, new AbortController().signal), /HTTP 500: server error/);
+  await assert.rejects(env2.llm([{ role: "user", content: "cek" }], env2.tools, 100, new AbortController().signal), /server error \(HTTP 500\)/);
   assert.equal(hits.length, 1); assert.equal(notes2.length, 0);
 });
