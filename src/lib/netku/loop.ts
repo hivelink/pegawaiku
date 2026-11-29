@@ -23,7 +23,7 @@ export class NetkuError extends Error {
 }
 
 /** Panggil satu endpoint /api/v1 dan kembalikan `data`. Melempar NetkuError dengan pesan yang bisa dibaca manusia. */
-export async function netkuGet<T = unknown>(cfg: NetkuCfg, path: string, fetcher: Fetcher = fetch, timeoutMs = 20_000): Promise<T> {
+export async function netkuGet<T = unknown>(cfg: NetkuCfg, path: string, fetcher: Fetcher = fetch, timeoutMs = 45_000): Promise<T> {
   let res: Response;
   try {
     res = await fetcher(`${cfg.url}/api/v1/${path}`, { headers: { Authorization: `Bearer ${cfg.token}`, Accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
