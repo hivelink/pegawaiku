@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getContext } from "@/lib/context";
 import { logEvent, describeError, isNextSignal } from "@/lib/log";
-import { COMMAND_KINDS, type CommandKind } from "@/lib/network/types";
+import { COMMAND_KINDS, COMMANDS_WITHOUT_TARGET, type CommandKind } from "@/lib/network/types";
 
 function guarded(name: string, fn: (fd: FormData) => Promise<void>) {
   return async (fd: FormData): Promise<void> => {
@@ -79,6 +79,8 @@ const LABEL: Record<CommandKind, (t: string) => string> = {
   interface_enable: (t) => `Hidupkan interface ${t}`,
   lease_make_static: (t) => `Jadikan alamat ${t} tetap`,
   hotspot_kick: (t) => `Putuskan pengguna hotspot ${t}`,
+  router_reboot: () => "Mulai ulang router",
+  poe_power_cycle: (t) => `Nyalakan ulang perangkat PoE di ${t}`,
 };
 
 /** Kirim perintah ke pekerja di jaringan rumah. Hanya owner/admin (RLS menegakkan hal yang sama). */
@@ -92,11 +94,12 @@ async function _queueCommand(fd: FormData) {
   const { data: dev } = await supabase.from("net_devices").select("id,driver").eq("id", deviceId).eq("org_id", org.id).maybeSingle();
   if (!dev || dev.driver !== "mikrotik") throw new Error("Perintah hanya tersedia untuk router MikroTik");
   const id = String(fd.get("target_id") ?? "");
-  if (kind !== "backup" && !/^\*[0-9A-Fa-f]+$/.test(id)) throw new Error("Target tidak valid");
+  const noTarget = COMMANDS_WITHOUT_TARGET.includes(kind);
+  if (!noTarget && !/^\*[0-9A-Fa-f]+$/.test(id)) throw new Error("Target tidak valid");
   const { count } = await supabase.from("net_commands").select("id", { count: "exact", head: true }).eq("org_id", org.id).in("status", ["queued", "running"]);
   if ((count ?? 0) >= 5) throw new Error("Masih ada perintah yang menunggu pekerja. Tunggu sampai selesai.");
   const { error } = await supabase.from("net_commands").insert({
-    org_id: org.id, device_id: deviceId, kind, payload: kind === "backup" ? {} : { id },
+    org_id: org.id, device_id: deviceId, kind, payload: noTarget ? {} : { id },
     label: LABEL[kind](String(fd.get("target_name") ?? id).slice(0, 80)), requested_by: user.id,
   });
   if (error) throw new Error(error.message);

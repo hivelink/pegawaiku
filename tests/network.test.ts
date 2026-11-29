@@ -113,6 +113,46 @@ test("jaringan: perintah dari web — daftar tertutup, ID tervalidasi, backup se
   assert.equal(calls.length, 0, "perintah yang ditolak tidak mengirim apa pun ke router");
 });
 
+test("jaringan: mulai ulang router dan siklus daya PoE", async () => {
+  const cfg = parseRouterKey("https://192.168.10.1|a|b")!;
+
+  // reboot: cek router terjangkau dulu, lalu satu POST ke /system/reboot; tidak butuh ID
+  let calls = router();
+  assert.match(await executeCommand(cfg, "router_reboot", {}), /sedang memulai ulang/);
+  assert.deepEqual(calls.map((c) => [c.method, c.path]), [["GET", "/system/identity"], ["POST", "/system/reboot"]]);
+
+  // router memutus koneksi saat reboot → tetap dianggap terkirim
+  let n = 0;
+  globalThis.fetch = (async () => { if (n++ === 0) return new Response('{"name":"Rumah"}'); throw new Error("socket hang up"); }) as typeof fetch;
+  assert.match(await executeCommand(cfg, "router_reboot", {}), /sedang memulai ulang/);
+
+  // router tidak terjangkau sejak awal → gagal, bukan "berhasil"
+  globalThis.fetch = (async () => { throw new Error("connect ETIMEDOUT"); }) as typeof fetch;
+  await assert.rejects(executeCommand(cfg, "router_reboot", {}), /tidak bisa dijangkau/);
+
+  // izin kurang → pesan yang menyebut policy yang dibutuhkan
+  globalThis.fetch = (async (url: string | URL) => String(url).endsWith("/system/reboot")
+    ? new Response('{"error":403,"message":"not enough permissions (9)"}', { status: 403 })
+    : new Response('{"name":"Rumah"}')) as typeof fetch;
+  await assert.rejects(executeCommand(cfg, "router_reboot", {}), /izin "reboot"/);
+
+  // PoE: nama interface diambil dari router (bukan dari input), lalu power-cycle 5 detik
+  calls = router({ "/interface/*3": { ".id": "*3", name: "ether10" } });
+  assert.match(await executeCommand(cfg, "poe_power_cycle", { id: "*3" }), /ether10/);
+  assert.deepEqual(calls.map((c) => [c.method, c.path, c.body]), [["GET", "/interface/*3", undefined], ["POST", "/interface/ethernet/poe/power-cycle", '{"numbers":"ether10","duration":"5s"}']]);
+
+  calls = router();
+  await assert.rejects(executeCommand(cfg, "poe_power_cycle", { id: "ether10" }), /ID objek router tidak valid/);
+  assert.equal(calls.length, 0);
+});
+
+test("jaringan: pemantauan menandai port yang punya PoE", async () => {
+  router({ "/interface/ethernet/poe": [{ ".id": "*3", name: "ether3", "poe-out": "auto-on" }] });
+  const { readRouter } = await import("../src/lib/network/monitor");
+  const { data } = await readRouter(parseRouterKey("https://192.168.10.1|a|b")!, "r1", Date.now());
+  assert.deepEqual(data.interfaces.map((i) => [i.name, i.poe]), [["ether1", false], ["ether3", true]]);
+});
+
 test("jaringan: antrean perintah diklaim, hasilnya dicatat, perintah basi tidak dijalankan", async () => {
   const calls = router();
   const fresh = new Date().toISOString(), old = new Date(Date.now() - 30 * 60_000).toISOString();

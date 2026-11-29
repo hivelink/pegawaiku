@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Network, Router, Server, Wifi, HardDrive, Cctv, Box, Trash2, Power, PowerOff, Pin, UserX, Save, ExternalLink, ArrowDown, ArrowUp, History } from "lucide-react";
+import { Network, Router, Server, Wifi, HardDrive, Cctv, Box, Trash2, Power, PowerOff, Pin, UserX, Save, ExternalLink, ArrowDown, ArrowUp, History, RotateCcw, Zap } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { FormPending } from "@/components/ui/form-pending";
 import { KIND_LABEL, STATUS_STALE_MS, type DeviceKind, type NetCommand, type NetDevice, type NetPort, type NetStatus } from "@/lib/network/types";
@@ -142,7 +142,12 @@ export function JaringanView({ isAdmin, workerOnline, hasRouterKey, devices, por
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="font-bold">Router {rd.identity || router.name}</h2>
             <span className="text-xs text-muted">{rd.board} · RouterOS {rd.version} · diperbarui {when(rs!.checked_at)}</span>
-            {isAdmin && <span className="ml-auto"><Cmd routerId={router.id} kind="backup" title="Simpan backup konfigurasi di router"><Save size={12} /> Backup sekarang</Cmd></span>}
+            {isAdmin && (
+              <span className="ml-auto flex gap-2">
+                <Cmd routerId={router.id} kind="backup" title="Simpan backup konfigurasi di router"><Save size={12} /> Backup sekarang</Cmd>
+                <Cmd routerId={router.id} kind="router_reboot" danger title="Mulai ulang router" ask={`Mulai ulang router ${rd.identity || router.name}?\n\nSemua jaringan di rumah (internet, WiFi, hotspot) putus sekitar 1–3 menit, termasuk jalur pekerja ini. Konfigurasi tidak berubah. Butuh izin "reboot" pada user router.`}><RotateCcw size={12} /> Mulai ulang</Cmd>
+              </span>
+            )}
           </div>
 
           <Card className="overflow-x-auto">
@@ -158,7 +163,13 @@ export function JaringanView({ isAdmin, workerOnline, hasRouterKey, devices, por
                       <td className="p-2 text-xs font-semibold whitespace-nowrap"><span className={`mr-1 inline-block h-2 w-2 rounded-full ${i.disabled ? "bg-slate-300" : i.running ? "bg-emerald-500" : "bg-red-500"}`} />{i.disabled ? "Dinonaktifkan" : i.running ? "Tersambung" : "Tanpa link"}</td>
                       <td className="p-2 text-right text-xs tabular-nums whitespace-nowrap"><ArrowDown size={11} className="inline text-slate-400" /> {rate(i.rx_bps)}</td>
                       <td className="p-2 text-right text-xs tabular-nums whitespace-nowrap"><ArrowUp size={11} className="inline text-slate-400" /> {rate(i.tx_bps)}</td>
-                      <td className="p-2 pr-4 text-right">
+                      <td className="space-x-1 whitespace-nowrap p-2 pr-4 text-right">
+                        {isAdmin && i.poe && !i.disabled && (
+                          <Cmd routerId={router.id} kind="poe_power_cycle" id={i.id} name={i.name} danger title="Matikan daya PoE 5 detik lalu hidupkan lagi"
+                            ask={`Nyalakan ulang perangkat yang mendapat daya PoE dari ${i.name}${p?.purpose ? ` (${p.purpose})` : ""}?\n\nDaya port dimatikan 5 detik lalu dihidupkan lagi. Perangkatnya mati sebentar lalu menyala ulang. Konfigurasi router tidak berubah. Butuh izin "write" pada user router.`}>
+                            <Zap size={12} /> Restart PoE
+                          </Cmd>
+                        )}
                         {isAdmin && (i.disabled
                           ? <Cmd routerId={router.id} kind="interface_enable" id={i.id} name={i.name} title="Hidupkan interface"><Power size={12} /> Hidupkan</Cmd>
                           : <Cmd routerId={router.id} kind="interface_disable" id={i.id} name={i.name} danger ask={`Matikan ${i.name}${p?.purpose ? ` (${p.purpose})` : ""}?\n\nSemua yang tersambung lewat port ini akan terputus. Bila ini jalur pekerja ke router, Anda harus menghidupkannya lagi langsung dari router. Backup dibuat otomatis sebelum perubahan.`} title="Matikan interface"><PowerOff size={12} /> Matikan</Cmd>)}
