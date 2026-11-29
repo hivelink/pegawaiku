@@ -23,6 +23,7 @@
     "jszip": "^3.10.2",
     "lucide-react": "^1.70.0",
     "mammoth": "^1.13.0",
+    "net-snmp": "3.29.2",
     "next": "16.4.5",
     "pptxgenjs": "^4.0.1",
     "react": "19.3.0",

@@ -1,6 +1,7 @@
 import type { ToolDef } from "./llm";
 import type { ToolCtx } from "./agent-tools";
 import { normalizeSchedule, describeSchedule, DEFAULT_TZ } from "./autopilot/schedule";
+import { nasOverview, nasSearch } from "./nas/tools";
 
 /**
  * Tool "asisten pribadi": mengingat kebiasaan user, mengusulkan misi rutin, dan membuka panduan kerja agent lain.
@@ -43,6 +44,28 @@ export const ASSISTANT_TOOL_DEFS: Record<string, ToolDef> = {
     name: "network_overview",
     description: "Baca ringkasan jaringan user dari tab Jaringan: daftar perangkat (router, switch, AP, NAS), peta port tiap perangkat, dan status terakhir yang dicatat pekerja (hidup/mati, interface router, jumlah klien). Pakai sebelum menjawab pertanyaan tentang topologi atau sebelum mengusulkan perubahan jaringan. Hanya membaca.",
     input_schema: { type: "object", properties: { device: { type: "string", description: "Nama perangkat untuk detail penuh (kosong = ringkasan semua)" } } },
+  },
+  nas_overview: {
+    name: "nas_overview",
+    description: "Baca keadaan NAS user dari tab NAS: kesehatan (suhu, disk, RAID), container Docker (status, CPU, memori, jumlah restart), kapasitas penyimpanan, komposisi file per folder dan jenis, serta file kembar terbesar. Pakai sebelum menjawab pertanyaan tentang NAS atau sebelum mengusulkan cara merapikan file. Hanya membaca.",
+    input_schema: { type: "object", properties: { part: { type: "string", enum: ["semua", "kesehatan", "docker", "penyimpanan", "kembar"], description: "Bagian yang dibaca (default semua)" } } },
+  },
+  nas_search: {
+    name: "nas_search",
+    description: "Cari file di NAS lewat indeks (nama file, jenis, folder, ukuran, tanggal). Isi file tidak dibaca. Kembalikan lokasi lengkap tiap file. Hanya membaca.",
+    input_schema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Potongan nama file, mis. 'kontrak' atau 'IMG_2024'. Kosong = semua (pakai bersama filter)." },
+        category: { type: "string", enum: ["foto", "video", "musik", "dokumen", "arsip", "kode", "lainnya"] },
+        share: { type: "string", description: "Shared folder, mis. Photos" },
+        min_size_mb: { type: "number", description: "Hanya file sebesar ini atau lebih" },
+        modified_after: { type: "string", description: "Tanggal YYYY-MM-DD" },
+        modified_before: { type: "string", description: "Tanggal YYYY-MM-DD" },
+        sort: { type: "string", enum: ["terbaru", "terbesar", "nama"] },
+        limit: { type: "integer", description: "Maksimal hasil (default 30, maks 100)" },
+      },
+    },
   },
   consult_agent: {
     name: "consult_agent",
@@ -154,6 +177,8 @@ export async function runAssistantTool(name: string, input: Record<string, unkno
     case "propose_mission": return proposeMission(input, ctx);
     case "consult_agent": return consultAgent(input, ctx);
     case "network_overview": return networkOverview(input, ctx);
+    case "nas_overview": return nasOverview(input, ctx);
+    case "nas_search": return nasSearch(input, ctx);
     default: return null;
   }
 }
