@@ -71,6 +71,39 @@ async function _decide(fd: FormData) {
   done();
 }
 
+/** Judul misi dari kolom "Tanya Arka" di tab NAS diawali penanda ini, supaya riwayatnya bisa ditampilkan di tab NAS. */
+const NAS_CHAT_PREFIX = "NAS: ";
+const NAS_BRIEF = [
+  "Permintaan ini datang dari kolom chat di tab NAS. Kamu bekerja sebagai pengelola NAS Synology milik user.",
+  "1. Pahami keadaan dulu dengan nas_overview (kesehatan, Docker, penyimpanan, file kembar, komposisi folder) dan nas_search bila perlu lokasi file tertentu.",
+  "2. Untuk merapikan file, pakai nas_propose: kind 'kembar' untuk file kembar, kind 'kelompokkan' untuk pemindahan (lokasi persis dari nas_search, maks 500 file per usulan, pecah bila lebih).",
+  "   Usulan baru berjalan setelah user menekan Setujui di tab NAS. Jangan pernah mengaku sudah memindah, menghapus, atau me-restart sesuatu.",
+  "3. Untuk Docker, jelaskan temuan dan sarankan; restart dilakukan user lewat tombol Restart di tab NAS.",
+  "4. Akhiri dengan jawaban ringkas berbahasa Indonesia: temuan utama, usulan yang dibuat (judul + jumlah file + perkiraan ruang), dan langkah yang perlu user lakukan.",
+].join("\n");
+
+/** Kolom chat "Tanya Arka" di tab NAS → misi sekali jalan untuk Arka, dikerjakan pekerja di NAS (yang punya akses ke data NAS). */
+async function _askArka(fd: FormData) {
+  const { supabase, org, project, user } = await (async () => { const c = await getContext(); if (!c.org) throw new Error("Organisasi tidak ditemukan"); return c as typeof c & { org: NonNullable<typeof c.org> }; })();
+  if (!project) throw new Error("Buat project dulu — jawaban Arka dicatat di project.");
+  // tombol saran mengirim "message" kedua; isi terakhir yang tidak kosong = yang dimaksud user
+  const text = (fd.getAll("message").map((v) => String(v).trim()).filter(Boolean).pop() ?? "").slice(0, 2000);
+  if (text.length < 4) throw new Error("Tulis permintaan untuk Arka.");
+  const { data: arka } = await supabase.from("agents").select("id").eq("slug", "arka-asisten-otonom").maybeSingle();
+  const { count } = await supabase.from("auto_runs").select("id", { count: "exact", head: true }).eq("org_id", org.id).in("status", ["queued", "running"]);
+  if ((count ?? 0) >= 5) throw new Error("Arka masih mengerjakan beberapa permintaan. Tunggu sampai selesai.");
+  const { data: m, error } = await supabase.from("auto_missions").insert({
+    org_id: org.id, project_id: project.id, agent_id: arka?.id ?? null, kind: "task",
+    title: `${NAS_CHAT_PREFIX}${text.replace(/\s+/g, " ")}`.slice(0, 120), instructions: `${NAS_BRIEF}\n\nPermintaan user:\n${text}`,
+    schedule_kind: "once", schedule: {}, tz: "Asia/Jakarta", approval_mode: "sensitive", status: "active", source: "user", next_run_at: null, created_by: user.id,
+  }).select("id").single();
+  if (error || !m) throw new Error(/auto_(missions|runs)/.test(error?.message ?? "") ? "Fitur Asisten belum terpasang — jalankan migrasi 0015_autopilot.sql." : error?.message ?? "Permintaan tidak tersimpan");
+  const { error: rErr } = await supabase.from("auto_runs").insert({ mission_id: m.id, org_id: org.id, project_id: project.id, trigger: "manual", status: "queued" });
+  if (rErr) throw new Error(rErr.message);
+  done();
+}
+
+export const askArka = guarded("askArka", _askArka);
 export const queueQuarantine = guarded("queueQuarantine", _quarantine);
 export const queueRestart = guarded("queueRestart", _restart);
 export const queueRestore = guarded("queueRestore", _restore);
