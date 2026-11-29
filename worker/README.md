@@ -113,6 +113,8 @@ Pekerja yang sama mengisi tab **NAS** (butuh migrasi `0017_nas.sql`). Semua bagi
 | Docker (status, health, CPU, memori, jumlah restart) | `docker-proxy` | Sudah ada di `docker-compose.yml`: proxy hanya mengizinkan GET, pekerja tidak memegang socket Docker |
 | Penyimpanan, indeks file, file kembar, cari file | Folder yang di-mount di `/nas/<nama>` | Tambahkan baris `- /volume1/<Folder>:/nas/<Folder>:ro` di `docker-compose.yml`. Selalu `:ro` |
 
+**Izin baca (Synology).** Shared folder Synology memakai ACL (`drwxrwxrwx+`). Pengguna bawaan container (`node`, uid 1000) tidak dikenal DSM sehingga indeks berisi 0 file dan `ls /nas/<Folder>` di dalam container memberi `Permission denied`. Jalankan pekerja sebagai akun DSM yang punya akses ke folder itu: cari uid/gid-nya dengan `id <akun>` lewat SSH (mis. `uid=1027 gid=100(users)`), lalu aktifkan baris `user: "<uid>:<gid>"` di `docker-compose.yml` dan jalankan `docker compose -f worker/docker-compose.yml up -d`. Pekerja sekarang bisa membaca (dan, untuk mount tanpa `:ro`, memindah) semua yang bisa diakses akun itu, jadi pilih akun yang aksesnya secukupnya.
+
 **Indeks file** berjalan 2 menit setelah pekerja menyala lalu tiap `NAS_INDEX_HOURS` (default 6 jam). Putaran pertama bisa berjam-jam untuk NAS berukuran terabyte; berikutnya hanya file yang berubah yang dibaca. Folder sistem (`@eaDir`, `#recycle`, `#snapshot`) dan berkas tersembunyi dilewati. Yang disimpan di database: nama, lokasi, ukuran, tanggal, jenis, dan sidik jari isi (sha256).
 
 **File kembar** dideteksi dua tahap: sidik jari cepat (ukuran + 64 KiB awal + 64 KiB akhir) untuk semua file, lalu sha256 penuh hanya untuk calon kembar. Belum ada yang dipindah atau dihapus.
