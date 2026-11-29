@@ -127,3 +127,33 @@ test("nas: status Docker dari proxy hanya-baca", async () => {
   assert.ok(!calls.some((c) => c.startsWith("/containers/bbbbbbbbbbbbbbbb/stats")), "container mati tidak diminta stats");
   assert.equal(cpuPercent({}), null); assert.equal(memUsage({}), null);
 });
+
+test("nas: indeks menulis bertahap — isi folder tersimpan sebelum pengecekan isi file selesai", async () => {
+  const { fakeSupabase } = await import("./fake-supabase");
+  const { indexAll } = await import("../src/lib/nas/indexer");
+  const root = await mkdtemp(join(tmpdir(), "nas-"));
+  try {
+    await mkdir(join(root, "Photos"), { recursive: true }); await mkdir(join(root, "Docs"), { recursive: true });
+    const big = Buffer.alloc(300 * 1024, 5);
+    await writeFile(join(root, "Photos", "a.jpg"), big); await writeFile(join(root, "Photos", "b.jpg"), big);
+    await writeFile(join(root, "Docs", "x.txt"), "halo");
+    const { sb, writes } = fakeSupabase({});
+    const ac = new AbortController();
+    // batalkan setelah folder dipindai tetapi sebelum hash penuh: kemajuan tetap harus sudah tersimpan
+    const log = (m: string) => { if (m.includes("calon kembar")) ac.abort(); };
+    await indexAll({ sb, orgId: "org1", root, shares: ["Docs", "Photos"], log, signal: ac.signal });
+    const up = writes.filter((w) => w.table === "nas_files" && w.op === "upsert");
+    const saved = up.flatMap((w) => w.payload as { path: string; hash: string | null }[]);
+    assert.deepEqual(saved.map((r) => r.path).sort(), ["a.jpg", "b.jpg", "x.txt"]);
+    assert.ok(saved.find((r) => r.path === "x.txt")!.hash, "file kecil langsung punya hash");
+    assert.equal(saved.find((r) => r.path === "a.jpg")!.hash, null, "file besar belum di-hash saat dibatalkan");
+
+    // putaran lengkap: hash penuh ditulis dan kedua salinan punya hash yang sama
+    const full = fakeSupabase({}); 
+    const st = await indexAll({ sb: full.sb, orgId: "org1", root, shares: ["Docs", "Photos"] });
+    assert.ok(st.finished_at && st.hashed === 2);
+    const last = new Map<string, string | null>();
+    for (const w of full.writes.filter((x) => x.table === "nas_files" && x.op === "upsert")) for (const r of w.payload as { path: string; hash: string | null }[]) last.set(r.path, r.hash);
+    assert.ok(last.get("a.jpg") && last.get("a.jpg") === last.get("b.jpg"));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

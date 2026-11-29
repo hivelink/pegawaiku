@@ -17,7 +17,7 @@ export function fakeSupabase(fixtures: Record<string, Row[]>) {
     const match = (r: Row) => filters.every(([k, col, v]) => k === "eq" ? r[col] === v : k === "neq" ? r[col] !== v : k === "in" ? (v as unknown[]).includes(r[col]) : true);
     const b: Record<string, unknown> = {};
     const chain = (name: string) => (...a: unknown[]) => { if (["eq", "neq", "in"].includes(name)) filters.push([name, String(a[0]), a[1]]); return b; };
-    for (const n of ["select", "eq", "neq", "in", "lt", "lte", "gt", "gte", "is", "not", "or", "ilike", "order", "limit"]) b[n] = chain(n);
+    for (const n of ["select", "eq", "neq", "in", "lt", "lte", "gt", "gte", "is", "not", "or", "ilike", "order", "limit", "range"]) b[n] = chain(n);
     for (const n of ["insert", "update", "upsert", "delete"]) b[n] = (p: unknown) => { op = n; payload = p ?? null; return b; };
     b.single = () => { single = true; return b; };
     b.maybeSingle = () => { single = true; return b; };

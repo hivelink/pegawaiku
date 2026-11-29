@@ -101,7 +101,27 @@ async function loadKnown(d: Deps, share: string): Promise<Map<string, FileRec>> 
   return map;
 }
 
-/** Satu putaran indeks penuh untuk semua shared folder. */
+/** Tulis baris yang berubah ke database (per 500) lalu tandai bersih. Dipanggil bertahap supaya kemajuan tidak hilang bila pekerja dimulai ulang. */
+async function flush(d: Deps, recs: FileRec[]): Promise<void> {
+  const dirty = recs.filter((r) => r.dirty);
+  for (let i = 0; i < dirty.length; i += 500) {
+    const part = dirty.slice(i, i + 500);
+    const rows = part.map((r) => ({
+      org_id: d.orgId, share: r.share, path: r.path, name: r.path.split("/").pop()!, ext: extOf(r.path), category: categoryOf(r.path),
+      size: r.size, mtime: r.mtime, qhash: r.qhash, hash: r.hash, indexed_at: new Date().toISOString(),
+    }));
+    const { error } = await d.sb.from("nas_files").upsert(rows, { onConflict: "org_id,share,path" });
+    if (error) throw new Error(`nas_files: ${error.message}`);
+    for (const r of part) r.dirty = false;
+  }
+}
+
+/**
+ * Satu putaran indeks penuh untuk semua shared folder.
+ * Hasil ditulis bertahap: tiap folder langsung setelah dipindai (isi folder tampil di tab NAS lebih dulu), lalu file calon
+ * kembar tiap HASH_FLUSH file selesai di-hash. Putaran penuh bisa berjam-jam; restart tidak mengulang dari nol.
+ */
+const HASH_FLUSH = 200;
 export async function indexAll(d: Deps): Promise<NasIndexStats> {
   const started = new Date().toISOString();
   const stats: NasIndexStats = { started_at: started, finished_at: "", shares: {}, added: 0, changed: 0, removed: 0, hashed: 0, errors: [] };
@@ -120,29 +140,28 @@ export async function indexAll(d: Deps): Promise<NasIndexStats> {
     for (const r of now.values()) { all.push(r); bytes += r.size; if (r.dirty) { if (r.id == null) stats.added++; else stats.changed++; } }
     stats.shares[share] = { files: now.size, bytes, errors: errs.length };
     stats.errors.push(...errs.slice(0, 10));
+    // tulis folder ini sekarang (tanpa menunggu folder lain / hash penuh), dan hapus yang sudah tidak ada
+    await flush(d, [...now.values()]);
+    for (let i = 0; i < removed.length; i += 200) {
+      const { error } = await d.sb.from("nas_files").delete().eq("org_id", d.orgId).in("id", removed.slice(i, i + 200));
+      if (error) throw new Error(`nas_files: ${error.message}`);
+    }
+    stats.removed += removed.length;
+    removed.length = 0;
     d.log?.(`indeks NAS: ${share} — ${now.size} file`);
   }
 
-  for (const r of needFullHash(all)) {
+  const cand = needFullHash(all);
+  if (cand.length) d.log?.(`indeks NAS: ${cand.length} file calon kembar akan di-hash penuh`);
+  let sinceFlush = 0;
+  for (const r of cand) {
     if (d.signal?.aborted) break;
-    try { r.hash = await fullHash(join(d.root, r.share, r.path)); r.dirty = true; stats.hashed++; }
+    try { r.hash = await fullHash(join(d.root, r.share, r.path)); r.dirty = true; stats.hashed++; sinceFlush++; }
     catch (e) { if (stats.errors.length < 50) stats.errors.push(`${r.share}/${r.path}: ${(e as Error).message}`); }
+    if (sinceFlush >= HASH_FLUSH) { await flush(d, cand); sinceFlush = 0; d.log?.(`indeks NAS: ${stats.hashed}/${cand.length} di-hash`); }
   }
+  await flush(d, all);
 
-  const dirty = all.filter((r) => r.dirty);
-  for (let i = 0; i < dirty.length; i += 500) {
-    const rows = dirty.slice(i, i + 500).map((r) => ({
-      org_id: d.orgId, share: r.share, path: r.path, name: r.path.split("/").pop()!, ext: extOf(r.path), category: categoryOf(r.path),
-      size: r.size, mtime: r.mtime, qhash: r.qhash, hash: r.hash, indexed_at: new Date().toISOString(),
-    }));
-    const { error } = await d.sb.from("nas_files").upsert(rows, { onConflict: "org_id,share,path" });
-    if (error) throw new Error(`nas_files: ${error.message}`);
-  }
-  for (let i = 0; i < removed.length; i += 200) {
-    const { error } = await d.sb.from("nas_files").delete().eq("org_id", d.orgId).in("id", removed.slice(i, i + 200));
-    if (error) throw new Error(`nas_files: ${error.message}`);
-  }
-  stats.removed = removed.length;
   stats.finished_at = new Date().toISOString();
   return stats;
 }
