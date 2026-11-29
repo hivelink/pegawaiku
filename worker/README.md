@@ -134,6 +134,21 @@ Aturan yang ditegakkan kode dan diuji (`tests/nas-actions.test.ts`): tidak ada y
 
 Supaya pekerja bisa memindah file, mount folder **tanpa** `:ro`. Biarkan `:ro` pada folder yang hanya ingin dipantau.
 
+### NetKu (butuh migrasi `0019_netku.sql` dan NetKu ≥ 1.10.0)
+
+Kalau NetKu berjalan di NAS yang sama, pekerja bisa menarik datanya tiap menit. Data itu tampil di bagian **NetKu** di tab Jaringan, dan Arka bisa membacanya dengan alat `netku_overview`. Isinya:
+- semua perangkat di jaringan: nama, IP, VLAN, vendor, perangkat baru, yang diblokir, serta AP WiFi dan sinyalnya;
+- AP dan switch Ruijie;
+- beban router dan trafik WAN.
+
+Tahap ini **hanya membaca**. Blokir MAC, nama panggilan, dan IP tetap masih diatur dari halaman NetKu.
+
+1. Di NetKu, buka **Pengaturan → API untuk aplikasi lain → Buat token baca**. Salin token `nk_…` (token hanya tampil sekali).
+2. Di `worker/.env`, isi `NETKU_URL=http://192.168.50.10:8088` dan `NETKU_TOKEN=nk_…`, lalu buat ulang container pekerja.
+3. Log pekerja menulis `NetKu: terhubung`. Kalau token salah atau NetKu masih versi lama, log dan tab Jaringan menjelaskan penyebabnya.
+
+NetKu tetap tidak dibuka ke internet. Yang menghubunginya hanya pekerja, dari dalam jaringan rumah.
+
 ## 5. Persetujuan lewat Telegram (opsional)
 
 1. Buat bot lewat **@BotFather**, salin token-nya.
