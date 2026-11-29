@@ -207,6 +207,7 @@ export function NasView({ status, summary, duplicates, search, found, isAdmin, a
       {/* ---------- Kesehatan ---------- */}
       <section className="space-y-2">
         <h2 className="flex items-center gap-2 font-bold"><Thermometer size={18} /> Kesehatan {health && <span className="text-xs font-normal text-muted">{health.model} · DSM {health.version} · {when(hRow?.checked_at)}</span>}</h2>
+        {health && hRow?.error && <div className="rounded-xl border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">Pembacaan terakhir gagal ({hRow.error}) — yang tampil adalah data terakhir yang berhasil, {when(hRow.checked_at)}.</div>}
         {!health ? <Missing text={hRow?.error} /> : (
           <div className="grid gap-3 lg:grid-cols-2">
             <Card className="p-4 text-sm">
@@ -319,7 +320,7 @@ export function NasView({ status, summary, duplicates, search, found, isAdmin, a
       {/* ---------- File kembar ---------- */}
       <section className="space-y-2">
         <h2 className="flex items-center gap-2 font-bold"><Copy size={18} /> File kembar {duplicates.length > 0 && <span className="text-xs font-normal text-muted">{duplicates.length === 50 ? "50 kelompok terbesar" : `${duplicates.length} kelompok`} · bisa hemat {fmtBytes(wasted)}</span>}</h2>
-        {!duplicates.length ? <Missing text={perShare.length ? "Tidak ada file yang isinya sama persis." : "Menunggu indeks file selesai."} /> : (
+        {!duplicates.length ? <Missing text={index && !index.finished_at ? "Indeks masih berjalan: isi folder sudah tampil, file kembar muncul setelah pengecekan isi file selesai (bisa beberapa jam di putaran pertama)." : perShare.length ? "Tidak ada file yang isinya sama persis." : "Menunggu indeks file selesai."} /> : (
           <>
             {isAdmin && (
               <form action={queueQuarantine} className="flex justify-end">

@@ -79,7 +79,8 @@ export function snmpCfgFromEnv(env: NodeJS.ProcessEnv): SnmpCfg | null {
 }
 
 function session(cfg: SnmpCfg) {
-  const opts = { port: 161, retries: 1, timeout: 5000 };
+  // NAS yang sedang sibuk (mis. indeks file membaca disk berjam-jam) menjawab SNMP lebih lambat dari 5 dtk
+  const opts = { port: 161, retries: 2, timeout: 10_000 };
   if (!cfg.user) return snmp.createSession(cfg.host, cfg.community ?? "public", { ...opts, version: snmp.Version2c });
   const auth = (cfg.authProto ?? "sha").toLowerCase(), priv = (cfg.privProto ?? "aes").toLowerCase();
   const user = {

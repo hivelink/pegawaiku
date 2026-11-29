@@ -16,8 +16,14 @@ import type { NasStorage, NasVolume } from "./types";
 
 export type NasLoopDeps = { sb: SupabaseClient; orgId: string; log?: (m: string) => void; env?: NodeJS.ProcessEnv };
 
+/**
+ * Simpan status. Bila pembacaan GAGAL (data === undefined) hanya kolom `error` yang diisi: data terakhir yang berhasil dan
+ * waktunya tetap utuh, jadi satu SNMP/Docker yang sesekali time-out tidak mengosongkan tab NAS.
+ */
 async function save(d: NasLoopDeps, kind: string, data: unknown, error: string | null) {
-  const { error: e } = await d.sb.from("nas_status").upsert({ org_id: d.orgId, kind, data, error, checked_at: new Date().toISOString() }, { onConflict: "org_id,kind" });
+  const row: Record<string, unknown> = { org_id: d.orgId, kind, error };
+  if (data !== undefined) { row.data = data; row.checked_at = new Date().toISOString(); }
+  const { error: e } = await d.sb.from("nas_status").upsert(row, { onConflict: "org_id,kind" });
   if (e) throw new Error(`nas_status: ${e.message}`);
 }
 
@@ -45,11 +51,11 @@ export async function statusOnce(d: NasLoopDeps, root: string): Promise<void> {
   const snmpCfg = snmpCfgFromEnv(env);
   const jobs: Promise<void>[] = [];
   jobs.push(snmpCfg
-    ? readHealth(snmpCfg).then((h) => save(d, "health", h, null), (e) => save(d, "health", null, `SNMP: ${(e as Error).message}`))
+    ? readHealth(snmpCfg).then((h) => save(d, "health", h, null), (e) => save(d, "health", undefined, `SNMP: ${(e as Error).message}`))
     : save(d, "health", null, "SNMP belum diatur (isi NAS_SNMP_HOST dan NAS_SNMP_USER/… di worker/.env)."));
   const proxy = env.DOCKER_PROXY_URL;
   jobs.push(proxy
-    ? readDocker(dockerFetcher(proxy)).then((x) => save(d, "docker", x, null), (e) => save(d, "docker", null, (e as Error).message))
+    ? readDocker(dockerFetcher(proxy)).then((x) => save(d, "docker", x, null), (e) => save(d, "docker", undefined, (e as Error).message))
     : save(d, "docker", null, "docker-proxy belum diatur (DOCKER_PROXY_URL kosong)."));
   jobs.push(mountedShares(root).then((s) => readStorage(root, s)).then((x) => save(d, "storage", x, null), (e) => save(d, "storage", null, (e as Error).message)));
   await Promise.all(jobs);
@@ -70,6 +76,8 @@ export async function runNasLoop(d: NasLoopDeps, opts: { signal: AbortSignal; st
       if (shares.length) {
         try {
           d.log?.(`indeks NAS mulai: ${shares.join(", ")}`);
+          // tanda "sedang berjalan" (finished_at kosong): tab NAS menjelaskan bahwa file kembar menunggu pengecekan isi
+          await save(d, "index", { started_at: new Date().toISOString(), finished_at: "", shares: {}, added: 0, changed: 0, removed: 0, hashed: 0, errors: [] }, null).catch(() => {});
           const s = await indexAll({ sb: d.sb, orgId: d.orgId, root, shares, log: d.log, signal: opts.signal });
           await save(d, "index", s, s.errors.length ? `${s.errors.length} file/folder tidak terbaca` : null);
           d.log?.(`indeks NAS selesai: +${s.added} ~${s.changed} -${s.removed}, ${s.hashed} di-hash penuh`);
