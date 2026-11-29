@@ -15,7 +15,8 @@ import { categoryOf, extOf, type NasIndexStats } from "./types";
  */
 
 const EDGE = 64 * 1024;
-const SKIP_NAMES = new Set(["Thumbs.db", "desktop.ini", ".DS_Store", "node_modules", "lost+found"]);
+// _Duplikat = tempat salinan kembar yang dipindah (aksi NAS tahap 2); tidak diindeks agar tidak terhitung kembar lagi
+const SKIP_NAMES = new Set(["Thumbs.db", "desktop.ini", ".DS_Store", "node_modules", "lost+found", "_Duplikat"]);
 /** folder sistem Synology (@eaDir, #recycle, #snapshot) dan berkas tersembunyi tidak diindeks */
 export const skipEntry = (name: string) => name.startsWith("@") || name.startsWith("#") || name.startsWith(".") || SKIP_NAMES.has(name);
 

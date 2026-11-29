@@ -17,6 +17,7 @@ const SAFE = new Set([
 const WRITE = new Set([
   "save_to_drive", "create_task", "update_task", "learn_skill", "rename_drive_file", "update_project_info", "request_capability",
   "image_generate", "image_edit", "voice_generate", "make_presentation", "remember", "propose_mission",
+  "nas_propose", // hanya membuat usulan; pemindahan baru terjadi setelah owner/admin menyetujui di tab NAS
 ]);
 
 export function classifyTool(name: string, input: Record<string, unknown>, httpCapKeys?: Set<string>): Risk {

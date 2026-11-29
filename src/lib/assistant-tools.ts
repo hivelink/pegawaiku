@@ -1,7 +1,7 @@
 import type { ToolDef } from "./llm";
 import type { ToolCtx } from "./agent-tools";
 import { normalizeSchedule, describeSchedule, DEFAULT_TZ } from "./autopilot/schedule";
-import { nasOverview, nasSearch } from "./nas/tools";
+import { nasOverview, nasPropose, nasSearch } from "./nas/tools";
 
 /**
  * Tool "asisten pribadi": mengingat kebiasaan user, mengusulkan misi rutin, dan membuka panduan kerja agent lain.
@@ -65,6 +65,25 @@ export const ASSISTANT_TOOL_DEFS: Record<string, ToolDef> = {
         sort: { type: "string", enum: ["terbaru", "terbesar", "nama"] },
         limit: { type: "integer", description: "Maksimal hasil (default 30, maks 100)" },
       },
+    },
+  },
+  nas_propose: {
+    name: "nas_propose",
+    description: "Usulkan cara merapikan NAS: (1) kind='kembar' memindahkan salinan file kembar ke folder _Duplikat (salinan tertua tetap di tempat), atau (2) kind='kelompokkan' memindahkan file ke susunan folder yang lebih rapi. Usulan TIDAK langsung dijalankan: owner/admin menyetujuinya di tab NAS. Tidak ada file yang dihapus dan semua pemindahan bisa dikembalikan. Pakai nas_search/nas_overview dulu supaya lokasi file tepat.",
+    input_schema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["kembar", "kelompokkan"] },
+        title: { type: "string", description: "Judul singkat, mis. 'Kelompokkan foto 2023 per bulan'" },
+        reason: { type: "string", description: "Kenapa usulan ini berguna" },
+        max_groups: { type: "integer", description: "kembar: jumlah kelompok terbesar yang diusulkan (default 20, maks 100)" },
+        hashes: { type: "array", items: { type: "string" }, description: "kembar: sidik jari kelompok tertentu (opsional)" },
+        moves: {
+          type: "array", description: "kelompokkan: maks 500 file. Lokasi lengkap diawali nama shared folder.",
+          items: { type: "object", properties: { from: { type: "string", description: "mis. Photos/DCIM/IMG_0001.jpg" }, to: { type: "string", description: "mis. Photos/2023/2023-07/IMG_0001.jpg" } }, required: ["from", "to"] },
+        },
+      },
+      required: ["kind", "title"],
     },
   },
   consult_agent: {
@@ -179,6 +198,7 @@ export async function runAssistantTool(name: string, input: Record<string, unkno
     case "network_overview": return networkOverview(input, ctx);
     case "nas_overview": return nasOverview(input, ctx);
     case "nas_search": return nasSearch(input, ctx);
+    case "nas_propose": return nasPropose(input, ctx);
     default: return null;
   }
 }

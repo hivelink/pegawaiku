@@ -3,17 +3,19 @@ import { Server } from "lucide-react";
 import { getContext } from "@/lib/context";
 import { Card } from "@/components/ui/card";
 import type { NasStatusRow } from "@/lib/nas/types";
-import { NasView, type DupGroup, type FoundFile, type ShareSum } from "./view";
+import { NasView, type DupGroup, type FoundFile, type NasActionRow, type ShareSum } from "./view";
 
 export default async function NasPage({ searchParams }: { searchParams: Promise<{ q?: string; cat?: string; share?: string; sort?: string }> }) {
   const sp = await searchParams;
-  const { supabase, org } = await getContext();
+  const { supabase, org, user } = await getContext();
   if (!org) return <Card className="p-8 text-sm text-muted">Organisasi tidak ditemukan.</Card>;
 
-  const [stR, sumR, dupR] = await Promise.all([
+  const [stR, sumR, dupR, meR, actR] = await Promise.all([
     supabase.from("nas_status").select("kind,data,error,checked_at").eq("org_id", org.id),
     supabase.from("nas_share_summary").select("share,category,files,bytes").eq("org_id", org.id),
     supabase.from("nas_duplicate_groups").select("hash,copies,size,wasted,paths").eq("org_id", org.id).order("wasted", { ascending: false }).limit(50),
+    supabase.from("org_members").select("role").eq("org_id", org.id).eq("user_id", user.id).maybeSingle(),
+    supabase.from("nas_actions").select("id,kind,payload,label,reason,source,status,result,log,created_at,finished_at").eq("org_id", org.id).order("created_at", { ascending: false }).limit(20),
   ]);
   if (stR.error) {
     return (
@@ -41,6 +43,8 @@ export default async function NasPage({ searchParams }: { searchParams: Promise<
     <NasView
       status={(stR.data ?? []) as NasStatusRow[]} summary={(sumR.data ?? []) as ShareSum[]} duplicates={(dupR.data ?? []) as DupGroup[]}
       search={{ q, cat, share, sort }} found={found}
+      isAdmin={!!meR.data && ["owner", "admin"].includes(meR.data.role)}
+      actions={actR.error ? null : ((actR.data ?? []) as NasActionRow[])}
     />
   );
 }

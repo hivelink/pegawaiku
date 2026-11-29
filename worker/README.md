@@ -119,6 +119,19 @@ Pekerja yang sama mengisi tab **NAS** (butuh migrasi `0017_nas.sql`). Semua bagi
 
 Asisten bisa memakai `nas_overview` dan `nas_search` (hanya membaca), mis. "cari file kontrak 2025" atau "container mana yang sering restart?".
 
+### Aksi NAS (tahap 2, butuh migrasi `0018_nas_actions.sql`)
+
+| Aksi | Dari mana | Yang terjadi |
+|---|---|---|
+| Pindahkan salinan kembar | Tombol di bagian File kembar, atau usulan Asisten (`nas_propose` kind `kembar`) | Isi dicek ulang (sha256), lalu salinan selain yang dipilih dipindah ke `<folder>/_Duplikat/…`. Folder `_Duplikat` tidak diindeks |
+| Kelompokkan file | Usulan Asisten (`nas_propose` kind `kelompokkan`, maks 500 file per usulan) | File dipindah sesuai daftar; indeks ikut diperbarui |
+| Kembalikan | Tombol pada aksi yang selesai | Semua pemindahan aksi itu dibalik |
+| Restart container | Tombol di tabel Docker | Lewat `docker-proxy` dengan `ALLOW_RESTARTS=1`; pekerja sendiri tidak bisa direstart dari web |
+
+Aturan yang ditegakkan kode dan diuji (`tests/nas-actions.test.ts`): tidak ada yang dihapus; tujuan yang sudah ada tidak ditimpa; lokasi harus di dalam shared folder yang di-mount (tanpa `..`, symlink, atau folder sistem); usulan Asisten tidak berjalan sebelum owner/admin menekan Setujui (juga ditegakkan RLS); aksi restart yang menunggu lebih dari 15 menit dan aksi lain lebih dari 7 hari tidak dijalankan.
+
+Supaya pekerja bisa memindah file, mount folder **tanpa** `:ro`. Biarkan `:ro` pada folder yang hanya ingin dipantau.
+
 ## 5. Persetujuan lewat Telegram (opsional)
 
 1. Buat bot lewat **@BotFather**, salin token-nya.

@@ -1,6 +1,9 @@
 import Link from "next/link";
-import { Server, HardDrive, Thermometer, Boxes, Search, Copy, FolderTree, AlertTriangle, Sparkles } from "lucide-react";
+import { Server, HardDrive, Thermometer, Boxes, Search, Copy, FolderTree, AlertTriangle, Sparkles, RotateCcw, Check, X, Undo2, ListChecks, FolderInput } from "lucide-react";
 import { Card } from "@/components/ui/card";
+import { FormPending } from "@/components/ui/form-pending";
+import { ConfirmButton } from "../jaringan/confirm";
+import { decideAction, queueQuarantine, queueRestart, queueRestore } from "./actions";
 import { fmtBytes } from "@/lib/nas/tools";
 import { CATEGORY_LABEL, type NasCategory, type NasDocker, type NasHealth, type NasIndexStats, type NasStatusRow, type NasStorage } from "@/lib/nas/types";
 import { AutoRefresh } from "../asisten/live";
@@ -8,6 +11,18 @@ import { AutoRefresh } from "../asisten/live";
 export type ShareSum = { share: string; category: string; files: number; bytes: number };
 export type DupGroup = { hash: string; copies: number; size: number; wasted: number; paths: string[] };
 export type FoundFile = { id: number; share: string; path: string; name: string; category: string; size: number; mtime: string | null };
+export type NasActionRow = {
+  id: string; kind: string; payload: { groups?: { hash: string; keep: string }[]; moves?: { from: string; to: string }[]; name?: string; action_id?: string };
+  label: string; reason: string | null; source: string; status: string; result: string | null; log: { from: string; to: string }[] | null; created_at: string; finished_at: string | null;
+};
+
+const btn = "inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-xs font-semibold hover:bg-slate-100";
+const ACT_BADGE: Record<string, [string, string]> = {
+  proposed: ["Menunggu persetujuan", "bg-amber-100 text-amber-800"], queued: ["Antre", "bg-slate-100 text-slate-700"], running: ["Berjalan", "bg-sky-100 text-sky-800"],
+  done: ["Selesai", "bg-emerald-100 text-emerald-700"], failed: ["Gagal", "bg-red-100 text-red-700"], rejected: ["Ditolak", "bg-slate-100 text-slate-500"],
+};
+/** container yang tidak bisa direstart dari web (pekerja sendiri) */
+const NO_RESTART = new Set(["pegawaiku-asisten"]);
 
 const field = "h-9 rounded-lg border border-border bg-card px-2 text-sm";
 const STALE_MS = 5 * 60_000;
@@ -46,7 +61,53 @@ function strays(summary: ShareSum[]) {
   return out.sort((a, b) => b.bytes - a.bytes).slice(0, 12);
 }
 
-export function NasView({ status, summary, duplicates, search, found }: { status: NasStatusRow[]; summary: ShareSum[]; duplicates: DupGroup[]; search: { q: string; cat: string; share: string; sort: string }; found: FoundFile[] | null }) {
+function ActionsPanel({ actions, isAdmin }: { actions: NasActionRow[]; isAdmin: boolean }) {
+  const restored = new Set(actions.filter((a) => a.kind === "restore" && a.status !== "failed" && a.status !== "rejected").map((a) => a.payload.action_id));
+  return (
+    <Card className="divide-y divide-border text-sm">
+      {actions.map((a) => {
+        const [txt, cls] = ACT_BADGE[a.status] ?? [a.status, "bg-slate-100"];
+        const moves = a.payload.moves ?? [], groups = a.payload.groups ?? [];
+        return (
+          <div key={a.id} className="space-y-1 p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${cls}`}>{txt}</span>
+              <span className="font-semibold">{a.label}</span>
+              <span className="text-xs text-muted">{a.source === "assistant" ? "usulan Asisten · " : ""}{when(a.created_at)}</span>
+            </div>
+            {a.reason && <p className="text-xs text-slate-600">{a.reason}</p>}
+            {(moves.length > 0 || groups.length > 0) && a.status === "proposed" && (
+              <details className="text-xs text-slate-600">
+                <summary className="cursor-pointer">{moves.length ? `${moves.length} file akan dipindah` : `${groups.length} kelompok kembar; salinan selain yang disimpan dipindah ke _Duplikat`}</summary>
+                <ul className="mt-1 max-h-60 space-y-0.5 overflow-y-auto pl-4">
+                  {moves.slice(0, 200).map((m) => <li key={m.from}>{m.from} <span className="text-muted">→</span> {m.to}</li>)}
+                  {groups.slice(0, 100).map((g) => <li key={g.hash}>simpan: {g.keep}</li>)}
+                </ul>
+              </details>
+            )}
+            {a.result && <p className={`text-xs ${a.status === "failed" ? "text-red-600" : "text-slate-600"}`}>{a.result}</p>}
+            {isAdmin && a.status === "proposed" && (
+              <div className="flex gap-2 pt-1">
+                <form action={decideAction}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="decision" value="approve" />
+                  <ConfirmButton ask={`Setujui "${a.label}"?\n\nPekerja di NAS akan memindahkan file sesuai daftar. Tidak ada yang dihapus, dan semuanya bisa dikembalikan dengan tombol Kembalikan.`} className={`${btn} text-emerald-700`}><Check size={12} /> Setujui</ConfirmButton>
+                </form>
+                <form action={decideAction}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="decision" value="reject" /><button className={`${btn} text-red-600`}><FormPending size={12} /><X size={12} /> Tolak</button></form>
+              </div>
+            )}
+            {isAdmin && a.status === "done" && (a.log?.length ?? 0) > 0 && a.kind !== "restore" && !restored.has(a.id) && (
+              <form action={queueRestore}><input type="hidden" name="action_id" value={a.id} />
+                <ConfirmButton ask={`Kembalikan ${a.log!.length} file ke lokasi semula?`} className={btn}><Undo2 size={12} /> Kembalikan</ConfirmButton>
+              </form>
+            )}
+          </div>
+        );
+      })}
+    </Card>
+  );
+}
+
+export function NasView({ status, summary, duplicates, search, found, isAdmin, actions }: { status: NasStatusRow[]; summary: ShareSum[]; duplicates: DupGroup[]; search: { q: string; cat: string; share: string; sort: string }; found: FoundFile[] | null; isAdmin: boolean; actions: NasActionRow[] | null }) {
+  const pending = actions?.filter((a) => ["proposed", "queued", "running"].includes(a.status)).length ?? 0;
   const by = new Map(status.map((s) => [s.kind, s]));
   const hRow = by.get("health"), dRow = by.get("docker"), sRow = by.get("storage"), iRow = by.get("index");
   const health = hRow?.data as NasHealth | null | undefined, docker = dRow?.data as NasDocker | null | undefined;
@@ -67,7 +128,7 @@ export function NasView({ status, summary, duplicates, search, found }: { status
 
   return (
     <div className="space-y-6">
-      <AutoRefresh fast={false} />
+      <AutoRefresh fast={actions?.some((a) => a.status === "queued" || a.status === "running") ?? false} />
       <div>
         <h1 className="flex items-center gap-2 text-2xl font-extrabold text-primary"><Server /> NAS</h1>
         <p className="mt-1 max-w-2xl text-sm text-muted">Kesehatan NAS, container Docker, penyimpanan, dan indeks file. Dikumpulkan pekerja di NAS: status tiap menit, indeks file tiap beberapa jam. Semua bagian ini hanya membaca; isi file tidak pernah keluar dari NAS.</p>
@@ -89,6 +150,14 @@ export function NasView({ status, summary, duplicates, search, found }: { status
         <Stat label="File terindeks" value={indexedFiles ? indexedFiles.toLocaleString("id-ID") : "—"}
           sub={index?.finished_at ? `indeks ${when(index.finished_at)}` : iRow?.error ?? "indeks pertama belum selesai"} />
       </div>
+
+      {/* ---------- Aksi ---------- */}
+      {actions && actions.length > 0 && (
+        <section className="space-y-2">
+          <h2 className="flex items-center gap-2 font-bold"><ListChecks size={18} /> Aksi {pending > 0 && <span className="rounded-full bg-amber-500 px-1.5 text-[11px] font-bold text-white">{pending}</span>}</h2>
+          <ActionsPanel actions={actions} isAdmin={isAdmin} />
+        </section>
+      )}
 
       {/* ---------- Kesehatan ---------- */}
       <section className="space-y-2">
@@ -128,7 +197,7 @@ export function NasView({ status, summary, duplicates, search, found }: { status
         {!docker ? <Missing text={dRow?.error} /> : (
           <Card className="overflow-x-auto">
             <table className="w-full min-w-[720px] text-sm">
-              <thead><tr className="text-left text-xs uppercase tracking-wide text-muted"><th className="p-2 pl-4">Container</th><th className="p-2">Status</th><th className="p-2 text-right">CPU</th><th className="p-2 text-right">Memori</th><th className="p-2 text-right">Restart</th><th className="p-2 pr-4">Image</th></tr></thead>
+              <thead><tr className="text-left text-xs uppercase tracking-wide text-muted"><th className="p-2 pl-4">Container</th><th className="p-2">Status</th><th className="p-2 text-right">CPU</th><th className="p-2 text-right">Memori</th><th className="p-2 text-right">Restart</th><th className="p-2">Image</th><th className="p-2 pr-4" /></tr></thead>
               <tbody>{docker.containers.map((c) => {
                 const ok = c.state === "running" && c.health !== "unhealthy";
                 return (
@@ -138,7 +207,14 @@ export function NasView({ status, summary, duplicates, search, found }: { status
                     <td className="p-2 text-right tabular-nums">{c.cpu != null ? `${c.cpu}%` : "—"}</td>
                     <td className="p-2 text-right tabular-nums">{fmtBytes(c.mem)}</td>
                     <td className={`p-2 text-right tabular-nums ${c.restarts > 3 ? "font-semibold text-red-600" : ""}`}>{c.restarts}</td>
-                    <td className="p-2 pr-4 text-xs text-muted">{c.image}</td>
+                    <td className="p-2 text-xs text-muted">{c.image}</td>
+                    <td className="p-2 pr-4 text-right">
+                      {isAdmin && !NO_RESTART.has(c.name) && (
+                        <form action={queueRestart}><input type="hidden" name="name" value={c.name} />
+                          <ConfirmButton ask={`Restart container ${c.name}?\n\nLayanannya berhenti beberapa detik lalu menyala lagi. Data di volume tidak berubah.`} className={`${btn} text-red-600`} title="Restart container"><RotateCcw size={12} /> Restart</ConfirmButton>
+                        </form>
+                      )}
+                    </td>
                   </tr>
                 );
               })}</tbody>
@@ -199,16 +275,30 @@ export function NasView({ status, summary, duplicates, search, found }: { status
       <section className="space-y-2">
         <h2 className="flex items-center gap-2 font-bold"><Copy size={18} /> File kembar {duplicates.length > 0 && <span className="text-xs font-normal text-muted">{duplicates.length === 50 ? "50 kelompok terbesar" : `${duplicates.length} kelompok`} · bisa hemat {fmtBytes(wasted)}</span>}</h2>
         {!duplicates.length ? <Missing text={perShare.length ? "Tidak ada file yang isinya sama persis." : "Menunggu indeks file selesai."} /> : (
-          <Card className="divide-y divide-border text-sm">
-            {duplicates.map((g) => (
-              <details key={g.hash} className="p-3">
-                <summary className="cursor-pointer"><span className="font-semibold">{g.paths[0]?.split("/").pop()}</span> <span className="text-xs text-muted">· {g.copies} salinan × {fmtBytes(Number(g.size))} · lebih {fmtBytes(Number(g.wasted))}</span></summary>
-                <ul className="mt-1 space-y-0.5 pl-4 text-xs text-slate-600">{g.paths.map((p, i) => <li key={p}>{i === 0 ? <b>asli? </b> : ""}{p}</li>)}</ul>
-              </details>
-            ))}
-          </Card>
+          <>
+            {isAdmin && (
+              <form action={queueQuarantine} className="flex justify-end">
+                {duplicates.map((g) => <input key={g.hash} type="hidden" name="group" value={`${g.hash}|${g.paths[0]}`} />)}
+                <ConfirmButton ask={`Pindahkan salinan dari ${duplicates.length} kelompok kembar ini ke folder _Duplikat (±${fmtBytes(wasted)})?\n\nYang disimpan di tempat: salinan TERTUA tiap kelompok. Isi tiap file dicek ulang sebelum dipindah. Tidak ada yang dihapus; bisa dikembalikan.`} className={`${btn} text-amber-700`}><FolderInput size={12} /> Pindahkan semua salinan ke _Duplikat</ConfirmButton>
+              </form>
+            )}
+            <Card className="divide-y divide-border text-sm">
+              {duplicates.map((g) => (
+                <details key={g.hash} className="p-3">
+                  <summary className="cursor-pointer"><span className="font-semibold">{g.paths[0]?.split("/").pop()}</span> <span className="text-xs text-muted">· {g.copies} salinan × {fmtBytes(Number(g.size))} · lebih {fmtBytes(Number(g.wasted))}</span></summary>
+                  {isAdmin ? (
+                    <form action={queueQuarantine} className="mt-2 space-y-1 pl-4 text-xs text-slate-600">
+                      <div className="text-muted">Pilih salinan yang <b>disimpan</b>; yang lain dipindah ke <code>_Duplikat</code> di folder masing-masing.</div>
+                      {g.paths.map((p, i) => <label key={p} className="flex items-start gap-2"><input type="radio" name="group" value={`${g.hash}|${p}`} defaultChecked={i === 0} className="mt-0.5" /> {p}{i === 0 && <span className="text-muted">(tertua)</span>}</label>)}
+                      <ConfirmButton ask="Pindahkan salinan lain ke folder _Duplikat? Isi dicek ulang dulu; tidak ada yang dihapus." className={`${btn} mt-1 text-amber-700`}><FolderInput size={12} /> Pindahkan salinan lain</ConfirmButton>
+                    </form>
+                  ) : <ul className="mt-1 space-y-0.5 pl-4 text-xs text-slate-600">{g.paths.map((p) => <li key={p}>{p}</li>)}</ul>}
+                </details>
+              ))}
+            </Card>
+          </>
         )}
-        <p className="text-xs text-muted">Belum ada yang dipindah atau dihapus. Tahap berikutnya: memindahkan salinan ke folder <code>_Duplikat</code> setelah Anda setujui per kelompok.</p>
+        <p className="text-xs text-muted">Salinan dipindah ke <code>_Duplikat</code> di dalam folder yang sama, tidak dihapus. Setelah yakin, Anda bisa menghapus isi <code>_Duplikat</code> sendiri lewat File Station.</p>
       </section>
 
       {/* ---------- Usulan pengelompokan ---------- */}
@@ -222,7 +312,7 @@ export function NasView({ status, summary, duplicates, search, found }: { status
               </li>
             ))}</ul>
           )}
-          <p className="flex items-center gap-1 text-xs text-muted"><Sparkles size={12} /> Untuk usulan lengkap (per tahun, per acara, unduhan lama), tanya Arka di <Link href="/app/asisten" className="font-semibold underline">Asisten</Link>: &quot;usulkan cara merapikan folder Photos&quot;.</p>
+          <p className="flex items-center gap-1 text-xs text-muted"><Sparkles size={12} /> Minta Arka di <Link href="/app/asisten" className="font-semibold underline">Asisten</Link>, mis. &quot;kelompokkan foto di Photos per tahun dan bulan&quot;. Arka membuat usulan pemindahan yang muncul di bagian Aksi di atas; tidak ada yang dipindah sebelum Anda menekan Setujui.</p>
         </Card>
       </section>
     </div>

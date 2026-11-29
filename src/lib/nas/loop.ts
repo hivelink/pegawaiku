@@ -1,6 +1,7 @@
 import { readdir, statfs } from "node:fs/promises";
 import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { processNasActions } from "./actions";
 import { dockerFetcher, readDocker } from "./docker";
 import { indexAll, skipEntry } from "./indexer";
 import { readHealth, snmpCfgFromEnv } from "./snmp";
@@ -78,6 +79,23 @@ export async function runNasLoop(d: NasLoopDeps, opts: { signal: AbortSignal; st
         }
       }
       await sleep(indexMs);
+    }
+  })();
+
+  // aksi yang sudah disetujui (pindah kembar, kelompokkan, kembalikan, restart container): diperiksa tiap 10 detik
+  void (async () => {
+    let actWarned = false;
+    while (!opts.signal.aborted) {
+      try {
+        const ran = await processNasActions({ sb: d.sb, orgId: d.orgId, root, shares: await mountedShares(root), dockerProxy: (d.env ?? process.env).DOCKER_PROXY_URL, log: d.log });
+        if (ran) await statusOnce(d, root).catch(() => {}); // Docker/penyimpanan langsung disegarkan setelah aksi
+        actWarned = false;
+      } catch (e) {
+        const msg = (e as Error).message;
+        if (!actWarned) d.log?.(`aksi NAS: ${msg}${/nas_actions/.test(msg) ? " — sudahkah migrasi 0018_nas_actions.sql dijalankan?" : ""}`);
+        actWarned = true;
+      }
+      await sleep(10_000);
     }
   })();
 
