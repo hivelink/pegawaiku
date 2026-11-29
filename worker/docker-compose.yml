@@ -16,10 +16,11 @@ services:
       # NODE_EXTRA_CA_CERTS: /certs/router.crt
     volumes:
       # - ./certs:/certs:ro
-      # Tab NAS → indeks file. Mount HANYA BACA (:ro): pekerja tidak bisa mengubah, memindah, atau menghapus file.
-      # Satu baris per shared folder; nama di /nas/<nama> menjadi nama folder di tab NAS.
+      # Tab NAS → indeks file. Satu baris per shared folder; nama di /nas/<nama> menjadi nama folder di tab NAS.
+      # :ro = hanya baca (pantau, cari, deteksi kembar). Tanpa :ro = pekerja juga bisa MEMINDAH file, tetapi hanya
+      # lewat aksi yang disetujui owner/admin di tab NAS (pindah kembar ke _Duplikat, kelompokkan); tidak pernah menghapus.
       # - /volume1/Photos:/nas/Photos:ro
-      # - /volume1/Document:/nas/Document:ro
+      # - /volume1/Document:/nas/Document
     depends_on:
       - docker-proxy
     logging:
@@ -35,7 +36,8 @@ services:
     environment:
       CONTAINERS: 1   # daftar, detail, dan statistik container
       INFO: 1         # info host Docker (jumlah CPU, memori)
-      POST: 0         # tidak ada perintah yang mengubah apa pun
+      POST: 0         # tidak ada perintah yang mengubah apa pun…
+      ALLOW_RESTARTS: 1  # …kecuali restart container (tombol di tab NAS, setelah konfirmasi owner/admin). Hapus baris ini untuk hanya-baca.
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     logging:

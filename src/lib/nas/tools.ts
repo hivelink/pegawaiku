@@ -3,7 +3,7 @@ import { CATEGORY_LABEL, type NasCategory, type NasDocker, type NasHealth, type 
 
 /** Alat Asisten untuk NAS (hanya membaca tabel yang diisi pekerja). Dipakai di chat maupun mode otonom. */
 
-type Ctx = { supabase: SupabaseClient; orgId: string };
+type Ctx = { supabase: SupabaseClient; orgId: string; userId?: string | null };
 
 export function fmtBytes(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return "—";
@@ -79,4 +79,55 @@ export async function nasSearch(input: Record<string, unknown>, ctx: Ctx): Promi
   if (error) return notReady(error.message);
   if (!data?.length) return "Tidak ada file yang cocok (atau indeks belum selesai).";
   return `${data.length} file:\n${data.map((f) => `- ${f.share}/${f.path} · ${fmtBytes(Number(f.size))} · ${String(f.mtime ?? "").slice(0, 10)}`).join("\n")}`;
+}
+
+/**
+ * Usulkan aksi merapikan NAS. TIDAK menjalankan apa pun: membuat aksi berstatus "proposed" yang harus disetujui
+ * owner/admin di tab NAS, lalu dijalankan pekerja. Tidak ada file yang dihapus; semua pemindahan bisa dikembalikan.
+ */
+export async function nasPropose(input: Record<string, unknown>, ctx: Ctx): Promise<string> {
+  const kind = String(input.kind ?? "");
+  const title = String(input.title ?? "").trim().slice(0, 120);
+  const reason = input.reason ? String(input.reason).slice(0, 600) : null;
+  if (title.length < 4) return "Gagal: beri judul usulan yang jelas.";
+  const { count } = await ctx.supabase.from("nas_actions").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("status", "proposed");
+  if ((count ?? 0) >= 10) return "Gagal: sudah ada 10 usulan NAS yang belum diputuskan user. Jangan menambah usulan.";
+
+  let payload: Record<string, unknown>, summary: string;
+  if (kind === "kembar") {
+    const want = Array.isArray(input.hashes) ? (input.hashes as unknown[]).map(String).filter((h) => /^[0-9a-f]{64}$/.test(h)) : [];
+    let q = ctx.supabase.from("nas_duplicate_groups").select("hash,copies,size,wasted,paths").eq("org_id", ctx.orgId);
+    q = want.length ? q.in("hash", want.slice(0, 100)) : q.order("wasted", { ascending: false }).limit(Math.min(100, Math.max(1, Math.round(Number(input.max_groups) || 20))));
+    const { data, error } = await q;
+    if (error) return notReady(error.message);
+    if (!data?.length) return "Tidak ada file kembar untuk diusulkan (atau indeks belum selesai).";
+    // yang disimpan: salinan tertua (urutan pertama di view); sisanya dipindah ke _Duplikat di folder masing-masing
+    payload = { groups: data.map((g) => ({ hash: g.hash, keep: (g.paths as string[])[0] })) };
+    const total = data.reduce((a, g) => a + Number(g.wasted), 0);
+    summary = `${data.length} kelompok kembar, ±${fmtBytes(total)} dipindah ke _Duplikat (salinan tertua tetap di tempat)`;
+  } else if (kind === "kelompokkan") {
+    const moves = (Array.isArray(input.moves) ? input.moves : []).map((m) => ({ from: String((m as Record<string, unknown>)?.from ?? "").replace(/^\/+/, ""), to: String((m as Record<string, unknown>)?.to ?? "").replace(/^\/+/, "") }));
+    if (!moves.length) return "Gagal: daftar moves kosong. Tulis tiap file sebagai {from: 'Folder/lokasi/lama.jpg', to: 'Folder/lokasi/baru.jpg'}.";
+    if (moves.length > 500) return "Gagal: maksimal 500 file per usulan. Pecah menjadi beberapa usulan.";
+    const bad = moves.filter((m) => !m.from.includes("/") || !m.to.includes("/") || /(^|\/)\.\.(\/|$)/.test(m.from + "/" + m.to));
+    if (bad.length) return `Gagal: lokasi tidak valid, mis. ${bad[0].from} → ${bad[0].to}. Format: NamaFolder/sub/berkas.ext`;
+    // pastikan sumber memang ada di indeks (mencegah usulan berdasarkan tebakan)
+    const missing: string[] = [];
+    for (let i = 0; i < moves.length; i += 100) {
+      const chunk = moves.slice(i, i + 100);
+      const ors = chunk.map((m) => { const [s, ...r] = m.from.split("/"); return `and(share.eq.${JSON.stringify(s)},path.eq.${JSON.stringify(r.join("/"))})`; }).join(",");
+      const { data } = await ctx.supabase.from("nas_files").select("share,path").eq("org_id", ctx.orgId).or(ors);
+      const have = new Set((data ?? []).map((r) => `${r.share}/${r.path}`));
+      for (const m of chunk) if (!have.has(m.from)) missing.push(m.from);
+    }
+    if (missing.length) return `Gagal: ${missing.length} file sumber tidak ada di indeks, mis. ${missing.slice(0, 3).join(", ")}. Pakai nas_search untuk lokasi yang tepat.`;
+    payload = { moves };
+    summary = `${moves.length} file dipindah, mis. ${moves[0].from} → ${moves[0].to}`;
+  } else return "Gagal: kind harus 'kembar' atau 'kelompokkan'.";
+
+  const { error } = await ctx.supabase.from("nas_actions").insert({
+    org_id: ctx.orgId, kind: kind === "kembar" ? "quarantine_duplicates" : "move", payload, label: title, reason, source: "assistant", status: "proposed", requested_by: ctx.userId ?? null,
+  });
+  if (error) return /nas_actions/.test(error.message) ? "Gagal: aksi NAS belum terpasang (migrasi 0018_nas_actions.sql)." : `Gagal: ${error.message}`;
+  return `Usulan "${title}" dibuat: ${summary}. BELUM dijalankan — owner/admin perlu menyetujuinya di tab NAS → Aksi. Tidak ada file yang dihapus dan semuanya bisa dikembalikan.`;
 }
