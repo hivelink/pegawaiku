@@ -92,9 +92,15 @@ type Deps = { sb: SupabaseClient; orgId: string; root: string; shares: string[];
 
 async function loadKnown(d: Deps, share: string): Promise<Map<string, FileRec>> {
   const map = new Map<string, FileRec>();
-  for (let from = 0; ; from += 1000) {
-    const { data, error } = await d.sb.from("nas_files").select("id,path,size,mtime,qhash,hash").eq("org_id", d.orgId).eq("share", share).order("id").range(from, from + 999);
+  // Halaman berbasis kunci (path > terakhir) lewat indeks unik (org_id, share, path); offset/range + order id
+  // makin lambat seiring tabel membesar dan kena statement timeout di Supabase.
+  let last: string | null = null;
+  for (;;) {
+    let q = d.sb.from("nas_files").select("id,path,size,mtime,qhash,hash").eq("org_id", d.orgId).eq("share", share);
+    if (last !== null) q = q.gt("path", last);
+    const { data, error } = await q.order("path").limit(1000);
     if (error) throw new Error(`nas_files: ${error.message}`);
+    if (data?.length) last = data[data.length - 1].path as string;
     for (const r of data ?? []) map.set(r.path as string, { id: r.id as number, share, path: r.path as string, size: Number(r.size), mtime: r.mtime as string | null, qhash: r.qhash as string | null, hash: r.hash as string | null, dirty: false });
     if (!data || data.length < 1000) break;
   }
