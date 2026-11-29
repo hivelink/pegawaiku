@@ -3,7 +3,8 @@ import { Server, HardDrive, Thermometer, Boxes, Search, Copy, FolderTree, AlertT
 import { Card } from "@/components/ui/card";
 import { FormPending } from "@/components/ui/form-pending";
 import { ConfirmButton } from "../jaringan/confirm";
-import { decideAction, queueQuarantine, queueRestart, queueRestore } from "./actions";
+import { askArka, decideAction, queueQuarantine, queueRestart, queueRestore } from "./actions";
+import { Bot, Send } from "lucide-react";
 import { fmtBytes } from "@/lib/nas/tools";
 import { CATEGORY_LABEL, type NasCategory, type NasDocker, type NasHealth, type NasIndexStats, type NasStatusRow, type NasStorage } from "@/lib/nas/types";
 import { AutoRefresh } from "../asisten/live";
@@ -21,6 +22,44 @@ const ACT_BADGE: Record<string, [string, string]> = {
   proposed: ["Menunggu persetujuan", "bg-amber-100 text-amber-800"], queued: ["Antre", "bg-slate-100 text-slate-700"], running: ["Berjalan", "bg-sky-100 text-sky-800"],
   done: ["Selesai", "bg-emerald-100 text-emerald-700"], failed: ["Gagal", "bg-red-100 text-red-700"], rejected: ["Ditolak", "bg-slate-100 text-slate-500"],
 };
+export type ChatItem = { id: string; ask: string; at: string; status: string; answer: string | null; error: string | null; runId: string | null };
+const RUN_TXT: Record<string, string> = { queued: "Menunggu pekerja di NAS…", running: "Arka sedang bekerja…", waiting_approval: "Menunggu keputusan Anda di menu Asisten", done: "", failed: "Gagal", cancelled: "Dibatalkan" };
+const SUGGEST = ["Cek kesehatan NAS dan container yang bermasalah", "Usulkan cara merapikan file kembar terbesar", "Kelompokkan foto di Photos per tahun dan bulan", "Folder mana yang paling boros ruang dan kenapa?"];
+
+function ArkaChat({ chat }: { chat: ChatItem[] }) {
+  return (
+    <Card className="space-y-3 p-4 text-sm">
+      {chat.length === 0 ? (
+        <p className="text-muted">Minta Arka memeriksa atau merapikan NAS. Arka membaca data tab ini lewat pekerja di NAS; pemindahan file selalu muncul dulu sebagai usulan di bagian Aksi.</p>
+      ) : (
+        <div className="max-h-[28rem] space-y-3 overflow-y-auto pr-1">
+          {chat.map((c) => (
+            <div key={c.id} className="space-y-1.5">
+              <div className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-accent px-3 py-2 text-white">{c.ask}</div>
+              <div className="flex max-w-[92%] gap-2">
+                <Bot size={18} className="mt-1 shrink-0 text-primary" />
+                <div className={`whitespace-pre-wrap rounded-2xl rounded-bl-sm px-3 py-2 ${c.status === "failed" ? "bg-red-50 text-red-700" : "bg-slate-100 text-slate-800"}`}>
+                  {c.answer ?? (c.status === "failed" ? `Gagal: ${c.error ?? "tanpa keterangan"}` : RUN_TXT[c.status] ?? c.status)}
+                  {c.status === "waiting_approval" && <> — <Link href="/app/asisten" className="font-semibold underline">buka Asisten</Link></>}
+                  <span className="mt-1 block text-[11px] text-muted">{when(c.at)}</span>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <form action={askArka} className="space-y-2">
+        <textarea name="message" required minLength={4} maxLength={2000} rows={2} placeholder="Mis. usulkan cara merapikan folder Photos, atau cek kenapa container netku sering restart"
+          className="w-full resize-y rounded-lg border border-border bg-card p-2 text-sm" />
+        <div className="flex flex-wrap items-center gap-2">
+          {SUGGEST.map((s) => <button key={s} name="message" value={s} formNoValidate className="rounded-full border border-border px-2 py-0.5 text-xs text-slate-600 hover:bg-slate-100">{s}</button>)}
+          <button className="ml-auto inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-semibold text-white hover:bg-sky-600"><FormPending size={14} /><Send size={14} /> Kirim ke Arka</button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
 /** container yang tidak bisa direstart dari web (pekerja sendiri) */
 const NO_RESTART = new Set(["pegawaiku-asisten"]);
 
@@ -106,7 +145,7 @@ function ActionsPanel({ actions, isAdmin }: { actions: NasActionRow[]; isAdmin: 
   );
 }
 
-export function NasView({ status, summary, duplicates, search, found, isAdmin, actions }: { status: NasStatusRow[]; summary: ShareSum[]; duplicates: DupGroup[]; search: { q: string; cat: string; share: string; sort: string }; found: FoundFile[] | null; isAdmin: boolean; actions: NasActionRow[] | null }) {
+export function NasView({ status, summary, duplicates, search, found, isAdmin, actions, chat }: { status: NasStatusRow[]; summary: ShareSum[]; duplicates: DupGroup[]; search: { q: string; cat: string; share: string; sort: string }; found: FoundFile[] | null; isAdmin: boolean; actions: NasActionRow[] | null; chat: ChatItem[] }) {
   const pending = actions?.filter((a) => ["proposed", "queued", "running"].includes(a.status)).length ?? 0;
   const by = new Map(status.map((s) => [s.kind, s]));
   const hRow = by.get("health"), dRow = by.get("docker"), sRow = by.get("storage"), iRow = by.get("index");
@@ -128,7 +167,7 @@ export function NasView({ status, summary, duplicates, search, found, isAdmin, a
 
   return (
     <div className="space-y-6">
-      <AutoRefresh fast={actions?.some((a) => a.status === "queued" || a.status === "running") ?? false} />
+      <AutoRefresh fast={(actions?.some((a) => a.status === "queued" || a.status === "running") ?? false) || chat.some((c) => c.status === "queued" || c.status === "running")} />
       <div>
         <h1 className="flex items-center gap-2 text-2xl font-extrabold text-primary"><Server /> NAS</h1>
         <p className="mt-1 max-w-2xl text-sm text-muted">Kesehatan NAS, container Docker, penyimpanan, dan indeks file. Dikumpulkan pekerja di NAS: status tiap menit, indeks file tiap beberapa jam. Semua bagian ini hanya membaca; isi file tidak pernah keluar dari NAS.</p>
@@ -150,6 +189,12 @@ export function NasView({ status, summary, duplicates, search, found, isAdmin, a
         <Stat label="File terindeks" value={indexedFiles ? indexedFiles.toLocaleString("id-ID") : "—"}
           sub={index?.finished_at ? `indeks ${when(index.finished_at)}` : iRow?.error ?? "indeks pertama belum selesai"} />
       </div>
+
+      {/* ---------- Tanya Arka ---------- */}
+      <section className="space-y-2">
+        <h2 className="flex items-center gap-2 font-bold"><Bot size={18} /> Tanya Arka</h2>
+        <ArkaChat chat={chat} />
+      </section>
 
       {/* ---------- Aksi ---------- */}
       {actions && actions.length > 0 && (

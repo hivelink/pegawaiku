@@ -3,7 +3,7 @@ import { Server } from "lucide-react";
 import { getContext } from "@/lib/context";
 import { Card } from "@/components/ui/card";
 import type { NasStatusRow } from "@/lib/nas/types";
-import { NasView, type DupGroup, type FoundFile, type NasActionRow, type ShareSum } from "./view";
+import { NasView, type ChatItem, type DupGroup, type FoundFile, type NasActionRow, type ShareSum } from "./view";
 
 export default async function NasPage({ searchParams }: { searchParams: Promise<{ q?: string; cat?: string; share?: string; sort?: string }> }) {
   const sp = await searchParams;
@@ -27,6 +27,17 @@ export default async function NasPage({ searchParams }: { searchParams: Promise<
     );
   }
 
+  // riwayat kolom "Tanya Arka": misi berawalan "NAS: " beserta run terakhirnya
+  const { data: chatMissions } = await supabase.from("auto_missions").select("id,title,instructions,created_at").eq("org_id", org.id).like("title", "NAS: %").order("created_at", { ascending: false }).limit(8);
+  const { data: chatRuns } = chatMissions?.length
+    ? await supabase.from("auto_runs").select("id,mission_id,status,summary,error,created_at,finished_at").in("mission_id", chatMissions.map((m) => m.id)).order("created_at", { ascending: false })
+    : { data: [] };
+  const chat: ChatItem[] = (chatMissions ?? []).map((m) => {
+    const run = (chatRuns ?? []).find((r) => r.mission_id === m.id);
+    const ask = String(m.instructions ?? "").split("Permintaan user:\n").pop() ?? m.title;
+    return { id: m.id as string, ask, at: m.created_at as string, status: (run?.status as string) ?? "queued", answer: (run?.summary as string | null) ?? null, error: (run?.error as string | null) ?? null, runId: (run?.id as string | undefined) ?? null };
+  }).reverse();
+
   const q = (sp.q ?? "").trim().slice(0, 100), cat = sp.cat ?? "", share = sp.share ?? "", sort = sp.sort ?? "terbaru";
   let found: FoundFile[] | null = null;
   if (q || cat || share) {
@@ -45,6 +56,7 @@ export default async function NasPage({ searchParams }: { searchParams: Promise<
       search={{ q, cat, share, sort }} found={found}
       isAdmin={!!meR.data && ["owner", "admin"].includes(meR.data.role)}
       actions={actR.error ? null : ((actR.data ?? []) as NasActionRow[])}
+      chat={chat}
     />
   );
 }
