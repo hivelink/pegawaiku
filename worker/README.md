@@ -103,6 +103,22 @@ Pekerja yang sama mengisi tab **Jaringan** di aplikasi (butuh migrasi `0016_netw
 
 Untuk perintah, user REST di router butuh policy `write` (dan biasanya `policy,sensitive` untuk backup). Dengan user hanya-baca, pemantauan tetap berjalan dan perintah gagal dengan pesan dari router.
 
+## Tab NAS
+
+Pekerja yang sama mengisi tab **NAS** (butuh migrasi `0017_nas.sql`). Semua bagian hanya membaca; isi file tidak pernah dikirim keluar NAS.
+
+| Bagian | Sumber | Yang perlu disiapkan |
+|---|---|---|
+| Kesehatan (suhu, disk, RAID, kipas, CPU, memori, pembaruan DSM) | SNMP | DSM → Control Panel → Terminal & SNMP → **SNMP**: aktifkan, sebaiknya SNMPv3. Isi `NAS_SNMP_HOST` dan `NAS_SNMP_USER` / `_AUTH_PASS` / `_PRIV_PASS` di `worker/.env` |
+| Docker (status, health, CPU, memori, jumlah restart) | `docker-proxy` | Sudah ada di `docker-compose.yml`: proxy hanya mengizinkan GET, pekerja tidak memegang socket Docker |
+| Penyimpanan, indeks file, file kembar, cari file | Folder yang di-mount di `/nas/<nama>` | Tambahkan baris `- /volume1/<Folder>:/nas/<Folder>:ro` di `docker-compose.yml`. Selalu `:ro` |
+
+**Indeks file** berjalan 2 menit setelah pekerja menyala lalu tiap `NAS_INDEX_HOURS` (default 6 jam). Putaran pertama bisa berjam-jam untuk NAS berukuran terabyte; berikutnya hanya file yang berubah yang dibaca. Folder sistem (`@eaDir`, `#recycle`, `#snapshot`) dan berkas tersembunyi dilewati. Yang disimpan di database: nama, lokasi, ukuran, tanggal, jenis, dan sidik jari isi (sha256).
+
+**File kembar** dideteksi dua tahap: sidik jari cepat (ukuran + 64 KiB awal + 64 KiB akhir) untuk semua file, lalu sha256 penuh hanya untuk calon kembar. Belum ada yang dipindah atau dihapus.
+
+Asisten bisa memakai `nas_overview` dan `nas_search` (hanya membaca), mis. "cari file kontrak 2025" atau "container mana yang sering restart?".
+
 ## 5. Persetujuan lewat Telegram (opsional)
 
 1. Buat bot lewat **@BotFather**, salin token-nya.

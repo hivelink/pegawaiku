@@ -8,13 +8,37 @@ services:
     container_name: pegawaiku-asisten
     restart: unless-stopped
     env_file: .env            # salin worker/env.example menjadi worker/.env lalu isi
-    # Router memakai sertifikat buatan sendiri (https)? Ekspor sertifikatnya, taruh di worker/certs/router.crt,
-    # lalu aktifkan dua bagian di bawah agar koneksi tetap terverifikasi.
-    # environment:
-    #   NODE_EXTRA_CA_CERTS: /certs/router.crt
-    # volumes:
-    #   - ./certs:/certs:ro
+    environment:
+      DOCKER_PROXY_URL: http://docker-proxy:2375   # tab NAS → Docker (lewat proxy hanya-baca di bawah)
+      NAS_ROOT: /nas                               # tab NAS → indeks file: folder yang di-mount di /nas/<nama>
+      # Router memakai sertifikat buatan sendiri (https)? Ekspor sertifikat CA-nya ke worker/certs/router.crt,
+      # lalu aktifkan baris ini dan mount ./certs di bawah agar koneksi tetap terverifikasi.
+      # NODE_EXTRA_CA_CERTS: /certs/router.crt
+    volumes:
+      # - ./certs:/certs:ro
+      # Tab NAS → indeks file. Mount HANYA BACA (:ro): pekerja tidak bisa mengubah, memindah, atau menghapus file.
+      # Satu baris per shared folder; nama di /nas/<nama> menjadi nama folder di tab NAS.
+      # - /volume1/Photos:/nas/Photos:ro
+      # - /volume1/Document:/nas/Document:ro
+    depends_on:
+      - docker-proxy
     logging:
       options:
         max-size: "5m"
         max-file: "3"
+
+  # Perantara Docker yang hanya mengizinkan MEMBACA status container. Pekerja tidak memegang socket Docker.
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:v0.5.0
+    container_name: pegawaiku-docker-proxy
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1   # daftar, detail, dan statistik container
+      INFO: 1         # info host Docker (jumlah CPU, memori)
+      POST: 0         # tidak ada perintah yang mengubah apa pun
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    logging:
+      options:
+        max-size: "1m"
+        max-file: "2"

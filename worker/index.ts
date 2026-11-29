@@ -14,6 +14,7 @@ import { tick } from "../src/lib/autopilot/engine";
 import { runTelegramBot } from "../src/lib/autopilot/telegram-bot";
 import { runNetworkLoop } from "../src/lib/network/monitor";
 import { tcpProbe } from "../src/lib/network/probe";
+import { runNasLoop } from "../src/lib/nas/loop";
 
 const VERSION = "1.0.0";
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL;
@@ -43,6 +44,10 @@ async function main() {
   void runTelegramBot(sb, { orgId, signal: stop.signal, log });
   // pemantau jaringan: status perangkat tiap menit + perintah router dari tab Jaringan
   void runNetworkLoop({ sb, probe: tcpProbe, orgId, log }, { signal: stop.signal, everyMs: (Number(process.env.NETWORK_MONITOR_SECONDS) || 60) * 1000 });
+  // pemantau NAS: kesehatan (SNMP), Docker (proxy hanya-baca), kapasitas, dan indeks file folder yang di-mount di /nas
+  if (orgId && process.env.NAS_MONITOR !== "off") {
+    void runNasLoop({ sb, orgId, log }, { signal: stop.signal, root: process.env.NAS_ROOT || "/nas", indexHours: Number(process.env.NAS_INDEX_HOURS) || 6 });
+  } else if (!orgId) log("pemantau NAS tidak aktif: AUTOPILOT_ORG_ID kosong.");
   // Tanda hidup terpisah dari putaran misi: satu misi bisa berjalan beberapa menit, dan selama itu
   // aplikasi web harus tetap melihat pekerja aktif (ambang "aktif" di web = 90 detik).
   let beatWarned = false;
